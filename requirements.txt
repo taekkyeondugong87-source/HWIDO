@@ -29,6 +29,8 @@ psutil>=5.9.0
 
 # 보안 OTP
 pyotp>=2.9.0
+argon2-cffi>=23.1.0
+cryptography>=42.0.0
 
 # 음성 I/O
 gTTS>=2.5.0

@@ -133,18 +133,15 @@ def require_totp_approval(action: Dict[str, Any], totp_code: Optional[str] = Non
     """high risk — TOTP 미설정 시 거부."""
     if not action.get("requires_totp"):
         return True
-    secret = _totp_secret()
-    if not secret:
+    if not _totp_secret() and not os.getenv("HWIDO_TOTP_KEK"):
         return False
     code = (totp_code or "").strip()
     if not code:
         return False
     try:
-        import pyotp
+        from hwido_totp import verify_totp_code
 
-        totp = pyotp.TOTP(secret)
-        w = int(os.getenv("HWIDO_OTP_VALID_WINDOW", "1") or 1)
-        return bool(totp.verify(code, valid_window=max(0, min(w, 4))))
+        return verify_totp_code(code)
     except Exception as e:
         logger.warning(f"[PCAuto] TOTP: {e}")
         return False
