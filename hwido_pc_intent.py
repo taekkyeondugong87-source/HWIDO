@@ -86,6 +86,13 @@ def detect_pc_action(text: str) -> Optional[Dict[str, Any]]:
     t = (text or "").strip()
     if not t:
         return None
+    try:
+        from hwido_pc_automation import is_hypothetical
+
+        if is_hypothetical(t):
+            return {"action": "no_action", "reason": "hypothetical"}
+    except ImportError:
+        pass
     if not LAUNCH_INTENT.search(t):
         if CAPABILITY_INTENT.search(t):
             for app, cfg in PC_APP_PATTERNS.items():
