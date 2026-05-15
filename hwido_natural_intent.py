@@ -113,6 +113,20 @@ NATURAL_INTENT_PATTERNS: Dict[str, List[str]] = {
         r"db\s*상태",
         r"디비\s*상태",
     ],
+    "vector_prune": [
+        r"벡터",
+        r"임베딩",
+        r"임베딩\s*정리",
+        r"벡터\s*청소",
+        r"청소",
+    ],
+    "totp_status": [
+        r"토템",
+        r"2차\s*인증",
+        r"OTP",
+        r"otp",
+        r"회전",
+    ],
     "active_inference": [
         r"다음에\s*뭐\s*할",
         r"내\s*다음\s*행동",
@@ -158,5 +172,7 @@ def natural_intent_to_command(intent: str) -> Optional[str]:
         "graph_viz": "!그래프",
         "diagnose": "!진단",
         "db_status": "!DB",
+        "vector_prune": "!벡터",
+        "totp_status": "!토템",
     }
     return mapping.get(intent)

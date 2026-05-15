@@ -1,275 +1,408 @@
-"""v32.4-A: Vector index pruning — observation log, soft tombstone, grace purge."""
+"""v32.4-A: Vector index pruning — soft-delete + 30d grace (schema-first)."""
 from __future__ import annotations
 
 import logging
 import os
 import sqlite3
 import time
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 logger = logging.getLogger("hwido.vector_pruner")
 
-_PHASE_ACTIVE = "active"
-_PHASE_TOMBSTONE = "tombstone"
-_PHASE_PURGED = "purged"
+SOFT_ACTIVE = 0
+SOFT_DELETED = 1
+SOFT_GRACE_EXPIRED = 2
+
+_DEFAULT_SERVICE = "hwido"
 
 
-def _enabled() -> bool:
-    v = (os.getenv("HWIDO_EMBEDDING_GC") or "0").strip().lower()
-    return v in ("1", "true", "yes", "on")
+def _pruner_enabled() -> bool:
+    v = (os.getenv("HWIDO_VECTOR_PRUNER") or os.getenv("HWIDO_EMBEDDING_GC") or "0")
+    return v.strip().lower() in ("1", "true", "yes", "on")
 
 
-def _stale_days() -> float:
-    return float(os.getenv("HWIDO_EMBEDDING_STALE_DAYS", "90") or 90)
-
-
-def _grace_days() -> float:
-    return float(os.getenv("HWIDO_EMBEDDING_GRACE_DAYS", "30") or 30)
-
-
-def _batch_size() -> int:
-    return max(1, int(os.getenv("HWIDO_EMBEDDING_GC_BATCH", "200") or 200))
-
-
-def _dry_run() -> bool:
-    return (os.getenv("HWIDO_EMBEDDING_GC_DRY", "0") or "0").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-        "on",
+def _stale_days() -> int:
+    return int(
+        os.getenv("HWIDO_VECTOR_PRUNE_STALE_DAYS")
+        or os.getenv("HWIDO_EMBEDDING_STALE_DAYS")
+        or "30"
     )
 
 
+def _grace_days() -> int:
+    return int(
+        os.getenv("HWIDO_VECTOR_PRUNE_GRACE_DAYS")
+        or os.getenv("HWIDO_EMBEDDING_GRACE_DAYS")
+        or "30"
+    )
+
+
+def _batch_size() -> int:
+    return max(1, int(os.getenv("HWIDO_VECTOR_PRUNE_BATCH", "500") or 500))
+
+
 def ensure_vector_pruner_schema(db_path: str) -> None:
-    """Sprint 1-A1: embedding_access_log + indexes."""
+    """Sprint 1-A: embedding_access_log (spec columns). Migrates legacy table if needed."""
     conn = sqlite3.connect(db_path, timeout=10)
     try:
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(embedding_access_log)").fetchall()]
+        if cols and "embedding_id" not in cols:
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS embedding_access_log_v324 (
+                embedding_id   TEXT PRIMARY KEY,
+                source_doc     TEXT NOT NULL,
+                last_accessed  INTEGER NOT NULL,
+                access_count   INTEGER DEFAULT 0,
+                soft_deleted   INTEGER DEFAULT 0,
+                soft_deleted_at INTEGER,
+                created_at     INTEGER NOT NULL)"""
+            )
+            legacy_col = "embedding_hash" if "embedding_hash" in cols else cols[0]
+            phase_col = "phase" if "phase" in cols else None
+            rows = conn.execute(f"SELECT * FROM embedding_access_log LIMIT 500000").fetchall()
+            for row in rows:
+                d = dict(zip(cols, row))
+                eid = d.get("embedding_hash") or d.get("embedding_id") or ""
+                if not eid:
+                    continue
+                sd = SOFT_ACTIVE
+                if phase_col and d.get("phase") in ("tombstone", "purged"):
+                    sd = SOFT_DELETED
+                ts = int(d.get("last_access_ts") or d.get("last_accessed") or time.time())
+                ca = int(d.get("created_ts") or d.get("created_at") or ts)
+                conn.execute(
+                    """INSERT OR IGNORE INTO embedding_access_log_v324
+                       (embedding_id, source_doc, last_accessed, access_count,
+                        soft_deleted, soft_deleted_at, created_at)
+                       VALUES (?,?,?,?,?,?,?)""",
+                    (
+                        eid,
+                        (d.get("source_doc") or "")[:500],
+                        ts,
+                        int(d.get("access_count") or 0),
+                        sd,
+                        int(d.get("tombstone_at") or d.get("soft_deleted_at") or 0) or None,
+                        ca,
+                    ),
+                )
+            conn.execute("DROP TABLE embedding_access_log")
+            conn.execute(
+                "ALTER TABLE embedding_access_log_v324 RENAME TO embedding_access_log"
+            )
         conn.execute(
             """CREATE TABLE IF NOT EXISTS embedding_access_log (
-            embedding_hash TEXT PRIMARY KEY,
-            source_doc TEXT NOT NULL DEFAULT '',
-            created_ts REAL NOT NULL,
-            last_access_ts REAL NOT NULL,
-            access_count INTEGER NOT NULL DEFAULT 0,
-            phase TEXT NOT NULL DEFAULT 'active',
-            tombstone_at REAL,
-            purge_after REAL)"""
+            embedding_id   TEXT PRIMARY KEY,
+            source_doc     TEXT NOT NULL,
+            last_accessed  INTEGER NOT NULL,
+            access_count   INTEGER DEFAULT 0,
+            soft_deleted   INTEGER DEFAULT 0,
+            soft_deleted_at INTEGER,
+            created_at     INTEGER NOT NULL)"""
         )
         conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_eal_phase_access "
-            "ON embedding_access_log(phase, last_access_ts)"
+            "CREATE INDEX IF NOT EXISTS idx_eal_last_accessed "
+            "ON embedding_access_log(last_accessed)"
         )
         conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_eal_purge "
-            "ON embedding_access_log(phase, purge_after)"
+            "CREATE INDEX IF NOT EXISTS idx_eal_soft_deleted "
+            "ON embedding_access_log(soft_deleted, soft_deleted_at)"
         )
         conn.commit()
     finally:
         conn.close()
 
 
-class VectorPrunerCoordinator:
-    """Observe on search hit; tombstone stale; purge after grace."""
+class VectorPruner:
+    def __init__(self, db_path: str, chroma_client: Any = None, kv_store: Any = None):
+        self.db_path = db_path
+        self.chroma_client = chroma_client
+        self.kv_store = kv_store
+        self._last_run_ms = 0.0
+        ensure_vector_pruner_schema(db_path)
 
-    def __init__(self, memory_mgr: Any):
-        self.memory_mgr = memory_mgr
-        self.db_path = memory_mgr.db_path
-        ensure_vector_pruner_schema(self.db_path)
-
-    def upsert_on_ingest(
-        self, embedding_hash: str, source_doc: str = ""
-    ) -> None:
-        if not embedding_hash:
+    def _kv_set(self, key: str, val: str) -> None:
+        if self.kv_store is None:
             return
-        now = time.time()
+        try:
+            self.kv_store.set_system_kv(key, val)
+        except Exception as e:
+            logger.debug("[VectorPruner] kv_set %s: %s", key, e)
+
+    def _kv_get(self, key: str, default: str = "") -> str:
+        if self.kv_store is None:
+            return default
+        try:
+            return self.kv_store.get_system_kv(key, default) or default
+        except Exception:
+            return default
+
+    def record_access(self, embedding_id: str, source_doc: str = "") -> None:
+        if not embedding_id:
+            return
+        now = int(time.time())
         conn = sqlite3.connect(self.db_path, timeout=10)
         try:
             conn.execute(
-                """INSERT OR IGNORE INTO embedding_access_log
-                   (embedding_hash, source_doc, created_ts, last_access_ts, access_count, phase)
-                   VALUES (?, ?, ?, ?, 0, 'active')""",
-                (embedding_hash, (source_doc or "")[:500], now, now),
-            )
-            conn.execute(
-                """UPDATE embedding_access_log SET source_doc=?
-                   WHERE embedding_hash=? AND phase='active' AND source_doc=''""",
-                ((source_doc or "")[:500], embedding_hash),
+                """INSERT INTO embedding_access_log
+                   (embedding_id, source_doc, last_accessed, access_count,
+                    soft_deleted, created_at)
+                   VALUES (?, ?, ?, 1, 0, ?)
+                   ON CONFLICT(embedding_id) DO UPDATE SET
+                     last_accessed=excluded.last_accessed,
+                     access_count=access_count+1,
+                     source_doc=CASE WHEN excluded.source_doc!='' THEN excluded.source_doc
+                                     ELSE embedding_access_log.source_doc END,
+                     soft_deleted=0,
+                     soft_deleted_at=NULL""",
+                (embedding_id, (source_doc or "")[:500], now, now),
             )
             conn.commit()
-        except Exception as e:
-            logger.debug("[pruner] upsert ingest: %s", e)
         finally:
             conn.close()
 
-    def record_observations(
-        self, hits: Sequence[Dict[str, Any]]
-    ) -> int:
-        """Collapse: search hit bumps last_access_ts and access_count."""
-        if not hits or not _enabled():
+    def scan_stale(self, stale_days: Optional[int] = None, limit: Optional[int] = None) -> List[str]:
+        stale_days = _stale_days() if stale_days is None else stale_days
+        limit = limit or _batch_size()
+        if int(stale_days) <= 0:
+            cutoff = int(time.time()) + 1
+        else:
+            cutoff = int(time.time()) - int(stale_days) * 86400
+        out: List[str] = []
+        try:
+            coll = self.chroma_client
+            if coll is not None:
+                try:
+                    coll.count()
+                    self._kv_set("vector_pruner_chroma_unreachable", "0")
+                except Exception as e:
+                    logger.warning("[VectorPruner] Chroma unreachable: %s", e)
+                    self._kv_set("vector_pruner_chroma_unreachable", "1")
+                    try:
+                        from hwido_self_healing import heal_exception
+
+                        heal_exception(
+                            RuntimeError(f"vector_pruner_chroma: {e}"),
+                            {"category_hint": "vector_pruner_failed"},
+                            self.kv_store,
+                        )
+                    except Exception:
+                        pass
+        except Exception:
+            self._kv_set("vector_pruner_chroma_unreachable", "1")
+
+        conn = sqlite3.connect(self.db_path, timeout=10)
+        try:
+            rows = conn.execute(
+                """SELECT embedding_id FROM embedding_access_log
+                   WHERE soft_deleted=0 AND last_accessed < ?
+                   ORDER BY last_accessed ASC LIMIT ?""",
+                (cutoff, limit),
+            ).fetchall()
+            out = [r[0] for r in rows if r[0]]
+        finally:
+            conn.close()
+        return out
+
+    def soft_delete(self, ids: List[str]) -> int:
+        if not ids:
             return 0
-        now = time.time()
+        now = int(time.time())
         n = 0
         conn = sqlite3.connect(self.db_path, timeout=10)
         try:
-            for h in hits:
-                eh = (h.get("embedding_hash") or h.get("id") or "").strip()
-                if not eh:
+            for eid in ids:
+                if self._is_whitelisted(eid):
                     continue
-                src = (h.get("source") or h.get("source_doc") or "")[:500]
-                conn.execute(
-                    """INSERT INTO embedding_access_log
-                       (embedding_hash, source_doc, created_ts, last_access_ts, access_count, phase)
-                       VALUES (?, ?, ?, ?, 1, 'active')
-                       ON CONFLICT(embedding_hash) DO UPDATE SET
-                         last_access_ts=excluded.last_access_ts,
-                         access_count=access_count+1,
-                         source_doc=CASE WHEN excluded.source_doc!='' THEN excluded.source_doc
-                                         ELSE embedding_access_log.source_doc END,
-                         phase='active',
-                         tombstone_at=NULL,
-                         purge_after=NULL""",
-                    (eh, src, now, now),
+                cur = conn.execute(
+                    """UPDATE embedding_access_log SET soft_deleted=1, soft_deleted_at=?
+                       WHERE embedding_id=? AND soft_deleted=0""",
+                    (now, eid),
                 )
-                n += 1
+                if cur.rowcount:
+                    n += 1
+                    self._chroma_mark_tombstone(eid)
             conn.commit()
-        except Exception as e:
-            logger.debug("[pruner] observe: %s", e)
         finally:
             conn.close()
         return n
 
-    def _active_hashes_whitelist(self) -> set:
-        """PDF chunk_hashes still referenced — do not tombstone."""
-        out: set = set()
-        try:
-            conn = sqlite3.connect(self.db_path, timeout=10)
-            rows = conn.execute(
-                "SELECT hash FROM chunk_hashes WHERE ref_count > 0 LIMIT 50000"
-            ).fetchall()
-            conn.close()
-            for r in rows:
-                h = (r[0] or "").strip()
-                if h:
-                    out.add(h)
-                    if not h.startswith("lpdf:"):
-                        out.add(f"lpdf:{h}")
-        except Exception:
-            pass
-        return out
-
-    def run_gc_cycle(self) -> Dict[str, int]:
-        """Tombstone stale actives; purge expired tombstones."""
-        stats = {"tombstoned": 0, "purged": 0, "skipped_whitelist": 0}
-        if not _enabled():
-            return stats
-        now = time.time()
-        stale_cutoff = now - _stale_days() * 86400.0
-        grace_sec = _grace_days() * 86400.0
-        whitelist = self._active_hashes_whitelist()
-        batch = _batch_size()
-        dry = _dry_run()
-
-        conn = sqlite3.connect(self.db_path, timeout=15)
+    def hard_delete_expired(self, grace_days: Optional[int] = None) -> int:
+        grace_days = _grace_days() if grace_days is None else grace_days
+        cutoff = int(time.time()) - int(grace_days) * 86400
+        n = 0
+        conn = sqlite3.connect(self.db_path, timeout=10)
         try:
             rows = conn.execute(
-                """SELECT embedding_hash, source_doc, created_ts, last_access_ts, access_count
-                   FROM embedding_access_log
-                   WHERE phase='active'
-                     AND last_access_ts < ?
-                   ORDER BY last_access_ts ASC
-                   LIMIT ?""",
-                (stale_cutoff, batch),
+                """SELECT embedding_id FROM embedding_access_log
+                   WHERE soft_deleted=1 AND soft_deleted_at IS NOT NULL
+                     AND soft_deleted_at < ? LIMIT ?""",
+                (cutoff, _batch_size()),
             ).fetchall()
-            for eh, _src, created_ts, last_access_ts, access_count in rows:
-                if eh in whitelist or eh.replace("lpdf:", "") in whitelist:
-                    stats["skipped_whitelist"] += 1
-                    continue
-                if access_count == 0 and created_ts > stale_cutoff:
-                    continue
-                if not dry:
-                    conn.execute(
-                        """UPDATE embedding_access_log SET
-                           phase='tombstone', tombstone_at=?, purge_after=?
-                           WHERE embedding_hash=? AND phase='active'""",
-                        (now, now + grace_sec, eh),
-                    )
-                stats["tombstoned"] += 1
-
-            purge_rows = conn.execute(
-                """SELECT embedding_hash FROM embedding_access_log
-                   WHERE phase='tombstone' AND purge_after IS NOT NULL AND purge_after < ?
-                   LIMIT ?""",
-                (now, batch),
-            ).fetchall()
-            for (eh,) in purge_rows:
-                if not dry:
-                    conn.execute(
-                        """UPDATE embedding_access_log SET phase='purged'
-                           WHERE embedding_hash=?""",
-                        (eh,),
-                    )
-                    self._purge_chroma_id(eh)
-                stats["purged"] += 1
-            if not dry:
-                conn.commit()
-        except Exception as e:
-            logger.warning("[pruner] gc_cycle: %s", e)
+            for (eid,) in rows:
+                conn.execute(
+                    "DELETE FROM embedding_access_log WHERE embedding_id=?",
+                    (eid,),
+                )
+                self._chroma_delete(eid)
+                n += 1
+            conn.execute(
+                """UPDATE embedding_access_log SET soft_deleted=2
+                   WHERE soft_deleted=1 AND soft_deleted_at IS NOT NULL
+                     AND soft_deleted_at < ?""",
+                (cutoff,),
+            )
+            conn.commit()
         finally:
             conn.close()
-        return stats
+        return n
 
-    def _purge_chroma_id(self, embedding_hash: str) -> None:
-        coll = getattr(self.memory_mgr, "_chroma_collection", None)
-        if coll is None:
-            return
-        for cid in _chroma_ids_for_hash(embedding_hash):
-            try:
-                coll.delete(ids=[cid])
-            except Exception as e:
-                logger.debug("[pruner] chroma delete %s: %s", cid, e)
+    def restore_if_referenced(self, embedding_id: str) -> bool:
+        if not embedding_id or not self._is_whitelisted(embedding_id):
+            return False
+        conn = sqlite3.connect(self.db_path, timeout=10)
+        try:
+            cur = conn.execute(
+                """UPDATE embedding_access_log SET soft_deleted=0, soft_deleted_at=NULL
+                   WHERE embedding_id=?""",
+                (embedding_id,),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            conn.close()
 
-    def stats_lines(self) -> List[str]:
+    def stats(self) -> Dict[str, Any]:
         conn = sqlite3.connect(self.db_path, timeout=10)
         try:
             active = conn.execute(
-                "SELECT COUNT(*) FROM embedding_access_log WHERE phase='active'"
+                "SELECT COUNT(*) FROM embedding_access_log WHERE soft_deleted=0"
             ).fetchone()[0]
-            tomb = conn.execute(
-                "SELECT COUNT(*) FROM embedding_access_log WHERE phase='tombstone'"
+            soft = conn.execute(
+                "SELECT COUNT(*) FROM embedding_access_log WHERE soft_deleted=1"
             ).fetchone()[0]
-            purged = conn.execute(
-                "SELECT COUNT(*) FROM embedding_access_log WHERE phase='purged'"
+            expired = conn.execute(
+                "SELECT COUNT(*) FROM embedding_access_log WHERE soft_deleted=2"
             ).fetchone()[0]
         except Exception:
-            active = tomb = purged = 0
+            active = soft = expired = 0
         finally:
             conn.close()
+        return {
+            "active": active,
+            "soft": soft,
+            "expired": expired,
+            "last_run_ms": int(self._last_run_ms),
+            "chroma_unreachable": self._kv_get("vector_pruner_chroma_unreachable", "0") == "1",
+        }
+
+    def stats_lines(self) -> List[str]:
+        s = self.stats()
         return [
-            f"[VectorGC] active={active} tombstone={tomb} purged={purged}",
-            f"  stale>{_stale_days():.0f}d grace={_grace_days():.0f}d dry={_dry_run()}",
+            f"[Vector] active={s['active']} soft={s['soft']} expired={s['expired']}",
+            f"  last_run={s['last_run_ms']}ms chroma_down={s['chroma_unreachable']}",
+            f"  stale>{_stale_days()}d grace>{_grace_days()}d batch={_batch_size()}",
+            f"  enabled={_pruner_enabled()}",
         ]
 
+    def run_full_cycle(self, force: bool = False) -> Dict[str, int]:
+        t0 = time.time()
+        if not _pruner_enabled() and not force:
+            return {"stale": 0, "soft": 0, "hard": 0}
+        stale_ids = self.scan_stale()
+        soft_n = self.soft_delete(stale_ids)
+        hard_n = self.hard_delete_expired()
+        self._last_run_ms = (time.time() - t0) * 1000.0
+        self._kv_set("vector_pruner_last_run_ts", str(int(time.time())))
+        return {"stale": len(stale_ids), "soft": soft_n, "hard": hard_n}
+
     def chroma_where_active(self) -> Optional[Dict]:
-        if not _enabled():
+        if not _pruner_enabled():
             return None
-        return {"phase": {"$eq": _PHASE_ACTIVE}}
+        return {"phase": {"$eq": "active"}}
+
+    def _is_whitelisted(self, embedding_id: str) -> bool:
+        body = embedding_id[5:] if embedding_id.startswith("lpdf:") else embedding_id
+        try:
+            conn = sqlite3.connect(self.db_path, timeout=5)
+            row = conn.execute(
+                "SELECT ref_count FROM chunk_hashes WHERE hash=? LIMIT 1",
+                (body,),
+            ).fetchone()
+            conn.close()
+            return row is not None and int(row[0] or 0) > 0
+        except Exception:
+            return False
+
+    def _chroma_mark_tombstone(self, embedding_id: str) -> None:
+        coll = self.chroma_client
+        if coll is None:
+            return
+        for cid in _chroma_ids_for_hash(embedding_id):
+            try:
+                coll.update(ids=[cid], metadatas=[{"phase": "tombstone"}])
+            except Exception:
+                pass
+
+    def _chroma_delete(self, embedding_id: str) -> None:
+        coll = self.chroma_client
+        if coll is None:
+            return
+        for cid in _chroma_ids_for_hash(embedding_id):
+            try:
+                coll.delete(ids=[cid])
+            except Exception as e:
+                logger.debug("[VectorPruner] chroma delete %s: %s", cid, e)
 
 
-def _chroma_ids_for_hash(embedding_hash: str) -> List[str]:
-    h = (embedding_hash or "").strip()
+class VectorPrunerCoordinator:
+    """Adapter for MemoryManager / hwido_main."""
+
+    def __init__(self, memory_mgr: Any):
+        self.memory_mgr = memory_mgr
+        self._pr = VectorPruner(
+            memory_mgr.db_path,
+            getattr(memory_mgr, "_chroma_collection", None),
+            memory_mgr,
+        )
+
+    def upsert_on_ingest(self, embedding_id: str, source_doc: str = "") -> None:
+        if _pruner_enabled():
+            self._pr.record_access(embedding_id, source_doc)
+
+    def record_observations(self, hits: Sequence[Dict[str, Any]]) -> int:
+        n = 0
+        for h in hits:
+            eid = (h.get("embedding_hash") or h.get("embedding_id") or h.get("id") or "").strip()
+            if eid:
+                self._pr.record_access(eid, h.get("source") or h.get("source_doc") or "")
+                n += 1
+        return n
+
+    def run_gc_cycle(self) -> Dict[str, int]:
+        return self._pr.run_full_cycle(force=False)
+
+    def stats_lines(self) -> List[str]:
+        return self._pr.stats_lines()
+
+    def chroma_where_active(self) -> Optional[Dict]:
+        return self._pr.chroma_where_active()
+
+    @property
+    def pruner(self) -> VectorPruner:
+        return self._pr
+
+
+def _chroma_ids_for_hash(embedding_id: str) -> List[str]:
+    h = (embedding_id or "").strip()
     if not h:
         return []
     body = h[5:] if h.startswith("lpdf:") else h.lstrip("h")
-    ids = []
     if h.startswith("lpdf:"):
-        ids.append(f"lpdf_{body[:40]}")
-    else:
-        ids.append(f"doc_{abs(hash(body)) if body.isdigit() else abs(hash(h[:100]))}")
-    return ids
+        return [f"lpdf_{body[:40]}"]
+    return [f"doc_{abs(hash(body)) if body.isdigit() else abs(hash(h[:100]))}"]
 
 
 def hits_from_chroma_results(results: Dict, limit: int = 10) -> List[Dict[str, Any]]:
-    """Build observation hits from Chroma query payload."""
     out: List[Dict[str, Any]] = []
     if not results:
         return out
@@ -277,12 +410,8 @@ def hits_from_chroma_results(results: Dict, limit: int = 10) -> List[Dict[str, A
     metas = (results.get("metadatas") or [[]])[0] if results.get("metadatas") else []
     for i, cid in enumerate(ids[:limit]):
         meta = (metas[i] if i < len(metas) else None) or {}
-        eh = meta.get("embedding_hash") or cid
-        out.append(
-            {
-                "id": cid,
-                "embedding_hash": eh,
-                "source": meta.get("source", ""),
-            }
-        )
+        if meta.get("phase") == "tombstone":
+            continue
+        eh = meta.get("embedding_hash") or meta.get("embedding_id") or cid
+        out.append({"id": cid, "embedding_hash": eh, "source": meta.get("source", "")})
     return out

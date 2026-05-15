@@ -382,6 +382,7 @@ class HwidoOSController(QObject):
             from hwido_vector_pruner import VectorPrunerCoordinator
 
             self.vector_pruner = VectorPrunerCoordinator(self.kernel.memory_manager)
+            self._ensure_v32_4_schema()
         except Exception as e:
             logger.debug(f"[OS] vector pruner: {e}")
         self.autonomy = AutonomyCoordinator()
@@ -632,6 +633,17 @@ class HwidoOSController(QObject):
         except Exception as e:
             logger.debug(f"[Briefing] scheduler: {e}")
 
+    def _ensure_v32_4_schema(self) -> None:
+        try:
+            mm = self.kernel.memory_manager
+            from hwido_vector_pruner import ensure_vector_pruner_schema
+            from hwido_totp_vault import ensure_totp_vault_schema
+
+            ensure_vector_pruner_schema(mm.db_path)
+            ensure_totp_vault_schema(mm.db_path)
+        except Exception as e:
+            logger.debug(f"[OS] v32.4 schema: {e}")
+
     def _tick_vector_pruner(self) -> None:
         if self.vector_pruner is None:
             return
@@ -642,16 +654,44 @@ class HwidoOSController(QObject):
         except Exception as e:
             logger.debug(f"[OS] vector gc: {e}")
 
-    def handle_vector_gc_command(self) -> str:
+    def handle_vector_gc_command(self, force: bool = False) -> str:
         if self.vector_pruner is None:
-            return "[VectorGC] coordinator not initialized"
-        stats = self.vector_pruner.run_gc_cycle()
-        lines = self.vector_pruner.stats_lines()
-        lines.append(
-            f"  run: tombstoned={stats.get('tombstoned', 0)} "
-            f"purged={stats.get('purged', 0)}"
-        )
-        return "\n".join(lines)
+            return "[Vector] coordinator not initialized"
+        if force:
+            stats = self.vector_pruner.pruner.run_full_cycle(force=True)
+            lines = self.vector_pruner.stats_lines()
+            lines.append(
+                f"  forced: stale={stats.get('stale', 0)} "
+                f"soft={stats.get('soft', 0)} hard={stats.get('hard', 0)}"
+            )
+            return "\n".join(lines)
+        return "\n".join(self.vector_pruner.stats_lines())
+
+    def handle_totem_command(self, text: str) -> str:
+        try:
+            from hwido_totp_vault import TOTPVault, TOTPVaultDecryptError, DEFAULT_SERVICE
+
+            db = self.kernel.memory_manager.db_path
+            vault = TOTPVault(db)
+            parts = (text or "").strip().split()
+            if len(parts) >= 3 and parts[1] in ("회전", "rotate"):
+                svc = parts[2]
+                new_sec = parts[3] if len(parts) > 3 else ""
+                if not new_sec:
+                    return "[TOTP] 사용법: !토템 회전 <service> <base32_secret>"
+                vault.rotate(svc, new_sec)
+                return f"[TOTP] {svc} rotated (24h grace on previous)"
+            return "\n".join(vault.stats_lines())
+        except TOTPVaultDecryptError as e:
+            try:
+                from hwido_self_healing import heal_exception
+
+                heal_exception(e, {"category_hint": "totp_decrypt_failed"}, self.kernel.memory_manager)
+            except Exception:
+                pass
+            return "[TOTP] KEK 복호화 실패 — keyring/env KEK 확인 필요 (평문 미노출)"
+        except Exception as e:
+            return f"[TOTP] 오류 ({type(e).__name__})"
 
     def _tick_db_maintenance(self) -> None:
         if self._thinking:
@@ -1192,9 +1232,19 @@ class HwidoOSController(QObject):
         if low_stripped.startswith("!벡터") or low_stripped.startswith("!vectorgc"):
             self.hud.append_chat(f"[마스터] {text}", is_user=True)
             try:
-                msg = self.handle_vector_gc_command()
+                force = "강제" in stripped or "force" in low_stripped
+                msg = self.handle_vector_gc_command(force=force)
             except Exception as e:
-                msg = f"VectorGC 오류 ({type(e).__name__})"
+                msg = f"[Vector] 오류 ({type(e).__name__})"
+            self.hud.append_chat(f"[HWIDO]\n{msg}", is_user=False)
+            return
+
+        if low_stripped.startswith("!토템") or low_stripped.startswith("!totem"):
+            self.hud.append_chat(f"[마스터] {text}", is_user=True)
+            try:
+                msg = self.handle_totem_command(stripped)
+            except Exception as e:
+                msg = f"[TOTP] 오류 ({type(e).__name__})"
             self.hud.append_chat(f"[HWIDO]\n{msg}", is_user=False)
             return
 

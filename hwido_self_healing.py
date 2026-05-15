@@ -527,6 +527,39 @@ def _register_defaults(reg: ResolverRegistry) -> None:
 
     reg.register("embedding_quota_exhausted", _det_embed_quota, _res_embed_quota)
 
+    def _det_vector_pruner(exc: Exception) -> bool:
+        s = str(exc).lower()
+        return "vector_pruner" in s or "vector_pruner_chroma" in s
+
+    def _res_vector_pruner(exc: Exception, ctx: Dict) -> ResolverResult:
+        defer = time.time() + 3600
+        if reg.memory_mgr:
+            reg.memory_mgr.set_system_kv("vector_pruner_defer_until", str(defer))
+        return ResolverResult(
+            recovered=False,
+            action_taken="defer_next_cycle",
+            message="vector pruner deferred 1h",
+            retry=True,
+        )
+
+    def _det_totp_decrypt(exc: Exception) -> bool:
+        return type(exc).__name__ == "TOTPVaultDecryptError" or "TOTPVaultDecrypt" in type(
+            exc
+        ).__name__
+
+    def _res_totp_decrypt(exc: Exception, ctx: Dict) -> ResolverResult:
+        if reg.memory_mgr:
+            reg.memory_mgr.set_system_kv("totp_kek_alert", "1")
+        return ResolverResult(
+            recovered=False,
+            action_taken="master_kek_required",
+            message="TOTP KEK lost — P0 master alert",
+            retry=False,
+        )
+
+    reg.register("vector_pruner_failed", _det_vector_pruner, _res_vector_pruner)
+    reg.register("totp_decrypt_failed", _det_totp_decrypt, _res_totp_decrypt)
+
     def _r_gemini_ctx(ctx: Dict) -> Dict:
         r = reg._resolve_gemini_401(ctx)
         return {
@@ -599,6 +632,21 @@ def _register_defaults(reg: ResolverRegistry) -> None:
     reg.register_category("openrouter_rate_limit", _r_or_ctx)
     reg.register_category("groq_rate_limit", _r_groq_ctx)
     reg.register_category("embedding_quota_exhausted", _r_emb_ctx)
+
+    def _r_vp_ctx(ctx: Dict) -> Dict:
+        if reg.memory_mgr:
+            reg.memory_mgr.set_system_kv(
+                "vector_pruner_defer_until", str(time.time() + 3600)
+            )
+        return {"ok": False, "action": "defer_next_cycle"}
+
+    def _r_totp_ctx(ctx: Dict) -> Dict:
+        if reg.memory_mgr:
+            reg.memory_mgr.set_system_kv("totp_kek_alert", "1")
+        return {"ok": False, "action": "master_kek_required", "p0": True}
+
+    reg.register_category("vector_pruner_failed", _r_vp_ctx)
+    reg.register_category("totp_decrypt_failed", _r_totp_ctx)
 
 
 def get_global_registry(memory_mgr: Any = None) -> ResolverRegistry:

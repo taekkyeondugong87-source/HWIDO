@@ -729,11 +729,11 @@ def _embedding_phase_active(db_path: str, body_hash: str) -> bool:
     try:
         conn = sqlite3.connect(db_path, timeout=5)
         row = conn.execute(
-            "SELECT phase FROM embedding_access_log WHERE embedding_hash=? LIMIT 1",
+            "SELECT soft_deleted FROM embedding_access_log WHERE embedding_id=? LIMIT 1",
             (eh,),
         ).fetchone()
         conn.close()
-        return row is None or (row[0] or "active") == "active"
+        return row is None or int(row[0] or 0) == 0
     except Exception:
         return True
 
