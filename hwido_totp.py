@@ -24,10 +24,12 @@ def verify_totp_code(code: str) -> bool:
     w = int(os.getenv("HWIDO_OTP_VALID_WINDOW", "1") or 1)
     if os.getenv("HWIDO_TOTP_VAULT", "1").strip().lower() not in ("0", "false", "off", "no"):
         try:
-            from hwido_totp_vault import verify_code_dual
+            from hwido_totp_vault import TOTPVaultDecryptError, verify_code_dual
 
             if verify_code_dual(c, valid_window=w):
                 return True
+        except TOTPVaultDecryptError:
+            raise
         except Exception as e:
             logger.debug(f"[TOTP] vault path: {e}")
     raw = _otp_secret_raw()

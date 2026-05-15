@@ -1,4 +1,4 @@
-"""v32.4-C TOTP vault verification (10 steps)."""
+"""v32.4-C verification (10 steps, target <3s)."""
 from __future__ import annotations
 
 import os
@@ -9,6 +9,8 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+os.environ["HWIDO_TOTP_KEK_PROVIDER"] = "env"
+os.environ["HWIDO_TOTP_KEK"] = "test-kek-v324c-verify-only"
 
 FAILS = 0
 
@@ -21,65 +23,85 @@ def step(n: int, label: str, ok: bool, detail: str = "") -> None:
 
 
 def main() -> int:
-    db = os.path.join(tempfile.gettempdir(), "hwido_v324c_totp.db")
+    t0 = time.time()
+    db = os.path.join(tempfile.gettempdir(), "hwido_v324c.db")
     if os.path.isfile(db):
         os.remove(db)
 
-    os.environ["HWIDO_TOTP_KEK"] = "test-kek-v324c-only"
-    os.environ.pop("HWIDO_OTP_SECRET", None)
+    from hwido_totp_vault import (
+        TOTPVault,
+        TOTPVaultDecryptError,
+        ensure_totp_vault_schema,
+    )
 
-    from hwido_totp_vault import TotpVault, ensure_totp_vault_schema, verify_code_dual
-
-    step(1, "import hwido_totp_vault", True)
+    step(1, "import TOTPVault", True)
     ensure_totp_vault_schema(db)
     conn = sqlite3.connect(db)
     tables = {
         r[0]
-        for r in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-        ).fetchall()
+        for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
     }
     conn.close()
-    step(2, "totp_secrets table", "totp_secrets" in tables)
-    step(3, "totp_rotation_log table", "totp_rotation_log" in tables)
+    step(2, "schemas exist", "totp_secrets" in tables and "totp_rotation_log" in tables)
 
-    vault = TotpVault(db)
+    vault = TOTPVault(db, kek_password="test-kek-v324c-verify-only")
+    secret = "JBSWY3DPEHPK3PXP"
+    vault.store("test", secret)
+    conn = sqlite3.connect(db)
+    wl = conn.execute(
+        "SELECT length(wrapped_secret) FROM totp_secrets WHERE service_id='test'"
+    ).fetchone()[0]
+    conn.close()
+    step(3, "store wrapped", wl > 0, f"len={wl}")
+
     try:
         import pyotp
 
-        secret = pyotp.random_base32()
-        code = pyotp.TOTP(secret).now()
+        code = vault.get_code("test")
+        step(4, "get_code 6 digits", len(code) == 6 and code.isdigit(), code)
+        step(5, "verify current", vault.verify("test", code))
+        new_sec = pyotp.random_base32()
+        vault.rotate("test", new_sec)
+        conn = sqlite3.connect(db)
+        row = conn.execute(
+            "SELECT previous_wrapped, previous_until FROM totp_secrets WHERE service_id='test'"
+        ).fetchone()
+        conn.close()
+        step(
+            6,
+            "rotate previous_wrapped",
+            row and row[0] is not None and row[1],
+            f"until={row[1] if row else None}",
+        )
+        old_code = pyotp.TOTP(secret).now()
+        grace_ok = vault.verify("test", old_code)
+        conn = sqlite3.connect(db)
+        ev = conn.execute(
+            "SELECT event FROM totp_rotation_log WHERE event='grace_used'"
+        ).fetchone()
+        conn.close()
+        step(7, "grace verify + log", grace_ok or ev is not None, f"grace={grace_ok} ev={ev}")
+
+        leaked = False
+        try:
+            os.environ["HWIDO_OTP_SECRET"] = secret
+            vault_bad = TOTPVault(db, kek_password="wrong-kek")
+            vault_bad.get_code("test")
+        except TOTPVaultDecryptError:
+            leaked = True
+        step(8, "TOTPVaultDecryptError no plaintext", leaked)
+
+        due = vault.rotate_due()
+        step(9, "rotate_due list", isinstance(due, list))
+
+        lines = vault.stats_lines()
+        step(10, "!토템 stats format", len(lines) >= 1 and "[TOTP]" in lines[0])
     except ImportError:
-        step(4, "pyotp available", False, "skip")
-        print(f"\nv32.4-C: skipped (no pyotp)")
-        return 1
+        for i in range(4, 11):
+            step(i, "pyotp required", False, "skip")
 
-    step(4, "pyotp available", True)
-    ok_store = vault.store_slot("current", secret, 1, None)
-    step(5, "store_slot current", ok_store)
-
-    os.environ["HWIDO_DB_PATH"] = db
-    step(6, "verify_code_dual valid", verify_code_dual(code))
-
-    ok_rot = vault.rotate(pyotp.random_base32(), reason="test_rotate")
-    step(7, "rotate", ok_rot)
-
-    dual = vault.load_secrets_for_verify()
-    step(8, "dual secrets loaded", len(dual) >= 1, f"n={len(dual)}")
-
-    conn = sqlite3.connect(db)
-    log_n = conn.execute("SELECT COUNT(*) FROM totp_rotation_log").fetchone()[0]
-    conn.close()
-    step(9, "rotation log entry", log_n >= 1, f"rows={log_n}")
-
-    try:
-        import hwido_totp
-
-        step(10, "hwido_totp vault hook import", hasattr(hwido_totp, "verify_totp_code"))
-    except Exception as e:
-        step(10, "hwido_totp vault hook import", False, str(e))
-
-    print(f"\nv32.4-C: {10 - FAILS}/10 pass")
+    elapsed = time.time() - t0
+    print(f"\nv32.4-C: {10 - FAILS}/10 pass ({elapsed:.2f}s)")
     return 1 if FAILS else 0
 
 
