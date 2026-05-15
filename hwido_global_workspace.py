@@ -41,8 +41,11 @@ MODULE_KEYS = (
     "web_search",
     "self_synth",
     "active_inference",
+    "novelty_archive",
+    "intrinsic_curiosity",
 )
-_LOG2_13 = math.log2(13)
+_LOG2_14 = math.log2(14)
+_LOG2_13 = _LOG2_14  # legacy alias
 _LIFESTYLE_FOUR = frozenset(
     {"deep_work", "habit_loop", "sleep_science", "growth_mindset"}
 )
@@ -214,6 +217,10 @@ def count_active_modules_from_payload(payload: Dict[str, Any]) -> Tuple[Dict[str
         active_map["brain"] = True
     if not active_map["active_inference"] and bool(p.get("fep_turn")):
         active_map["active_inference"] = True
+    active_map["novelty_archive"] = bool(p.get("novelty_turn")) or bool(
+        p.get("novelty_archive_active")
+    )
+    active_map["intrinsic_curiosity"] = active_map["novelty_archive"]
     return active_map, sum(1 for v in active_map.values() if v)
 
 
@@ -294,7 +301,7 @@ class GlobalWorkspaceBus:
             n = len(active_modules)
         else:
             _, n = count_active_modules_from_payload(self._payload)
-        integration = math.log2(n + 1) / _LOG2_13 if _LOG2_13 > 0 else 0.0
+        integration = math.log2(n + 1) / _LOG2_14 if _LOG2_14 > 0 else 0.0
         phi = min(2.0, base * integration * 1.4)
         return max(0.0, min(2.0, phi))
 
@@ -463,12 +470,22 @@ def build_synthesis_phi_payload(
     except Exception:
         fep_on = False
     fep_turn = bool(getattr(router, "_fep_turn", False)) if fep_on else False
+    novelty_on = False
+    try:
+        from hwido_novelty_archive import _env_on as _nov_on
+
+        novelty_on = _nov_on()
+    except Exception:
+        novelty_on = False
+    novelty_turn = bool(getattr(router, "_novelty_turn", False)) if novelty_on else False
     return {
         "engine_used": used_engine,
         "persona_mode": persona_mode,
         "active_inference_active": fep_turn,
         "fep_turn": fep_turn,
         "fep_precision": float(getattr(router, "_last_fep_precision", 0.0) or 0.0),
+        "novelty_turn": novelty_turn,
+        "novelty_archive_active": novelty_turn,
         "pdf_axes_count": len(ax_list),
         "pdf_axis_list": ax_list,
         "vdb_hits": vdb_n,

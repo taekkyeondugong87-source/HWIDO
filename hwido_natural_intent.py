@@ -61,6 +61,14 @@ NATURAL_INTENT_PATTERNS: Dict[str, List[str]] = {
         r"pc에\s*뭐",
         r"현재\s*pc",
     ],
+    "curiosity": [
+        r"호기심",
+        r"새로움",
+        r"뭐가\s*새로",
+        r"관심사",
+        r"novelty",
+        r"내재\s*동기",
+    ],
     "active_inference": [
         r"다음에\s*뭐\s*할",
         r"내\s*다음\s*행동",
@@ -98,5 +106,6 @@ def natural_intent_to_command(intent: str) -> Optional[str]:
         "learning_status": "!학습현황",
         "self_capability": "!역량",
         "active_inference": "!능동추론",
+        "curiosity": "!호기심",
     }
     return mapping.get(intent)

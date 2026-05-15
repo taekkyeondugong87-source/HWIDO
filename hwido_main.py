@@ -785,10 +785,22 @@ class HwidoOSController(QObject):
         stripped = text.strip()
         low_stripped = stripped.lower()
 
+        _hypothetical_turn = False
+        try:
+            from hwido_pc_automation import is_hypothetical
+
+            _hypothetical_turn = is_hypothetical(stripped)
+            if _hypothetical_turn:
+                self.hud.append_learning_log("[가정형] PC·자동화 스킵 → LLM")
+        except ImportError:
+            pass
+
         try:
             from hwido_natural_intent import detect_natural_intent, natural_intent_to_command
 
             nat = detect_natural_intent(stripped)
+            if nat and _hypothetical_turn and nat in ("task_resume", "self_capability"):
+                nat = None
             if nat:
                 cmd = natural_intent_to_command(nat)
                 if cmd:
@@ -801,6 +813,7 @@ class HwidoOSController(QObject):
                         "learning_status": "학습 현황 질의",
                         "self_capability": "역량·PC 접근 질의",
                         "active_inference": "능동 추론·다음 행동 예측",
+                        "curiosity": "호기심·새로움 보고",
                     }
                     self.hud.append_learning_log(
                         f"[자연어] {log_labels.get(nat, nat)} → {cmd}"
@@ -835,20 +848,39 @@ class HwidoOSController(QObject):
         except Exception:
             pass
 
-        try:
-            from hwido_pc_intent import detect_pc_action, execute_pc_action
+        if not _hypothetical_turn:
+            try:
+                from hwido_pc_intent import detect_pc_action, execute_pc_action
 
-            pc = detect_pc_action(stripped)
-            if pc:
-                self.hud.append_chat(f"[마스터] {text}", is_user=True)
-                self.hud.append_learning_log(
-                    f"[자연어 PC] {pc.get('action')} → {pc.get('app')}"
-                )
-                msg = execute_pc_action(pc)
-                self.hud.append_chat(f"[HWIDO] {msg}", is_user=False)
-                return
-        except Exception:
-            pass
+                pc = detect_pc_action(stripped)
+                if pc and pc.get("action") != "no_action":
+                    self.hud.append_chat(f"[마스터] {text}", is_user=True)
+                    self.hud.append_learning_log(
+                        f"[자연어 PC] {pc.get('action')} → {pc.get('app')}"
+                    )
+                    msg = execute_pc_action(pc)
+                    self.hud.append_chat(f"[HWIDO] {msg}", is_user=False)
+                    return
+            except Exception:
+                pass
+
+            try:
+                import hwido_pc_automation as pca
+
+                auto = pca.detect_pc_automation(stripped)
+                if auto and auto.get("action") not in ("no_action",):
+                    self.hud.append_chat(f"[마스터] {text}", is_user=True)
+                    totp = None
+                    if re.search(r"\b\d{6}\b", stripped):
+                        totp = re.search(r"\b(\d{6})\b", stripped).group(1)
+                    res = pca.execute_pc_automation(auto, totp_code=totp)
+                    self.hud.append_learning_log(
+                        f"[PC자동화] {res.get('status')} {auto.get('name', auto.get('category', ''))}"
+                    )
+                    self.hud.append_chat(f"[HWIDO] {res.get('msg', '')}", is_user=False)
+                    return
+            except Exception:
+                pass
 
         collapsed = re.sub(r"\s+", "", stripped)
         if "나는살아있는휘도다" in collapsed:
@@ -909,6 +941,30 @@ class HwidoOSController(QObject):
                 msg = f"마스터, 작업 큐를 이어가다 잠깐 걸렸어요 ({type(e).__name__})."
             self._maybe_show_task_toast()
             self._tick_task_queue_bar()
+            self.hud.append_chat(f"[HWIDO] {msg}", is_user=False)
+            return
+
+        if low_stripped.startswith("!자동화"):
+            self.hud.append_chat(f"[마스터] {text}", is_user=True)
+            self.hud.append_learning_log("· !자동화 — PC 50동작·카테고리·실행 로그")
+            try:
+                from hwido_pc_automation import get_automation_report
+
+                msg = get_automation_report()
+            except Exception as e:
+                msg = f"자동화 보고 오류 ({type(e).__name__})"
+            self.hud.append_chat(f"[HWIDO] {msg}", is_user=False)
+            return
+
+        if low_stripped.startswith("!호기심"):
+            self.hud.append_chat(f"[마스터] {text}", is_user=True)
+            self.hud.append_learning_log("· !호기심 — novelty·자율 학습 큐")
+            try:
+                from hwido_novelty_archive import build_curiosity_report
+
+                msg = build_curiosity_report(self.kernel.memory_manager)
+            except Exception as e:
+                msg = f"호기심 보고 오류 ({type(e).__name__})"
             self.hud.append_chat(f"[HWIDO] {msg}", is_user=False)
             return
 
@@ -1272,9 +1328,7 @@ class HwidoOSController(QObject):
         self.worker.start()
     
     def on_response_ready(self, response: str):
-        """
-        Brain 응답 수신 → HUD 출력 + (Discord 발화면) 동일 본문을 Discord로 전송.
-        """
+        """Brain 응답 수신 → HUD 출력 + (Discord 발화면) 동일 본문을 Discord로 전송."""
         if getattr(self, "_response_delivered", False):
             return
         self._response_delivered = True
@@ -1282,6 +1336,18 @@ class HwidoOSController(QObject):
             f"[HWIDO] {response or '마스터, 응답을 비워 두었어요.'}", is_user=False
         )
         self.hud.append_learning_log("· 응답 생성 완료")
+        try:
+            mm = self.kernel.memory_manager
+            if mm.get_system_kv("hwido_novelty_queue_pending_hud", "") == "1":
+                mm.set_system_kv("hwido_novelty_queue_pending_hud", "0")
+                from hwido_novelty_archive import novelty_queue_length
+
+                qlen = novelty_queue_length(mm)
+                self.hud.append_learning_log(
+                    f"[호기심] 자율 심화 학습 큐 등록 (대기 {qlen}건)"
+                )
+        except Exception:
+            pass
         try:
             from hwido_persona import reinforce_trait
 
@@ -1443,6 +1509,30 @@ class HwidoOSController(QObject):
                     logger.debug("[자율 학습] 마스터 입력 직후 cooldown — 이번 사이클 양보")
                     continue
                 
+                _verbose_hud = os.getenv("HWIDO_VERBOSE_AUTONOMOUS_HUD", "1").strip().lower() not in (
+                    "0",
+                    "false",
+                    "no",
+                    "off",
+                )
+                try:
+                    from hwido_novelty_archive import pop_novelty_learning_batch
+
+                    novelty_batch = pop_novelty_learning_batch(
+                        self.kernel.memory_manager, max_items=3
+                    )
+                    for nb in novelty_batch:
+                        topic = (nb.get("topic") or "novelty deep dive")[:80]
+                        if _verbose_hud:
+                            self.hud.append_learning_log(f"[novelty 우선] {topic}")
+                        self.kernel.toolbox.execute(
+                            "autonomous_web_learning",
+                            domain="general",
+                            focus_phrase=topic,
+                        )
+                except Exception as e:
+                    logger.debug(f"[novelty 큐] {e}")
+
                 cycle = self.kernel.memory_manager.bump_autonomous_cycle_total()
                 if cycle % 100 == 0:
                     try:
