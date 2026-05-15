@@ -1156,6 +1156,32 @@ class CognitiveRouter:
                     final = final.rstrip() + "\n\n" + proactive
         except Exception as e:
             logger.debug(f"[Brain] active_inference_after_response: {e}")
+        try:
+            from hwido_novelty_archive import novelty_after_turn
+
+            mem = getattr(self, "persona_memory", None)
+            if mem is None and self.synthesizer:
+                mem = getattr(self.synthesizer, "memory", None)
+            if mem is not None:
+                intent = ""
+                try:
+                    from hwido_natural_intent import detect_natural_intent
+
+                    intent = detect_natural_intent(user_input) or ""
+                except Exception:
+                    pass
+                nres = novelty_after_turn(mem, user_input, intent)
+                self._novelty_turn = True
+                self._last_novelty = float(nres.get("novelty", 0))
+                self._last_intrinsic_reward = float(nres.get("intrinsic_reward", 0))
+                if nres.get("queued"):
+                    logger.info(
+                        "[Brain] novelty 큐 등록 novelty=%.3f ir=%.3f",
+                        nres.get("novelty", 0),
+                        nres.get("intrinsic_reward", 0),
+                    )
+        except Exception as e:
+            logger.debug(f"[Brain] novelty_after_turn: {e}")
         return final
 
     async def _retry_with_same_engine(

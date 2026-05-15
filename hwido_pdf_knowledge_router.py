@@ -974,3 +974,28 @@ def distinct_pdf_axes_in_context(context_axioms: str) -> List[str]:
             if ax != "general":
                 axes.add(ax)
     return sorted(axes)
+
+
+def enqueue_novelty_deep_learning_queue(
+    memory_mgr: Any,
+    embedding: Any,
+    meta: Dict[str, Any],
+    intrinsic_reward: float,
+) -> bool:
+    """v32 — novelty 트리거 시 심화 학습 큐 등록 (hwido_novelty_archive 위임)."""
+    try:
+        from hwido_novelty_archive import enqueue_deep_learning
+
+        return enqueue_deep_learning(memory_mgr, embedding, meta, intrinsic_reward)
+    except Exception as e:
+        logger.debug(f"[PdfRouter] novelty enqueue: {e}")
+        return False
+
+
+def novelty_learning_queue_length(memory_mgr: Any) -> int:
+    try:
+        from hwido_novelty_archive import novelty_queue_length
+
+        return novelty_queue_length(memory_mgr)
+    except Exception:
+        return 0
