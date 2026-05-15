@@ -720,6 +720,24 @@ def _upsert_edge(
     )
 
 
+def _embedding_phase_active(db_path: str, body_hash: str) -> bool:
+    """v32.4-A: tombstone 청크는 edge 후보에서 제외."""
+    v = (os.getenv("HWIDO_EMBEDDING_GC") or "0").strip().lower()
+    if v not in ("1", "true", "yes", "on"):
+        return True
+    eh = f"lpdf:{body_hash}" if not str(body_hash).startswith("lpdf:") else body_hash
+    try:
+        conn = sqlite3.connect(db_path, timeout=5)
+        row = conn.execute(
+            "SELECT phase FROM embedding_access_log WHERE embedding_hash=? LIMIT 1",
+            (eh,),
+        ).fetchone()
+        conn.close()
+        return row is None or (row[0] or "active") == "active"
+    except Exception:
+        return True
+
+
 def build_chunk_edges_for_batch(
     db_path: str,
     new_hashes: List[str],
@@ -765,6 +783,8 @@ def build_chunk_edges_for_batch(
             scored: List[Tuple[float, str, str]] = []
             for oh, oc, oa in recent:
                 if oh == nh:
+                    continue
+                if not _embedding_phase_active(db_path, oh):
                     continue
                 sim = _token_jaccard(nc, oc)
                 pair_min = _adaptive_sim_threshold("auto", nc, oc)

@@ -377,6 +377,13 @@ class HwidoOSController(QObject):
             self.db_maint = SQLiteMaintenanceCoordinator(self.kernel.memory_manager)
         except Exception as e:
             logger.debug(f"[OS] DB 유지보수 코디네이터: {e}")
+        self.vector_pruner = None
+        try:
+            from hwido_vector_pruner import VectorPrunerCoordinator
+
+            self.vector_pruner = VectorPrunerCoordinator(self.kernel.memory_manager)
+        except Exception as e:
+            logger.debug(f"[OS] vector pruner: {e}")
         self.autonomy = AutonomyCoordinator()
         self.kernel.attach_autonomy(self.autonomy)
         # 휘도 주권 자아: 영속 정체성·심박을 부팅 즉시 깨우고 도구(Brain)를 손에 쥔다.
@@ -625,6 +632,27 @@ class HwidoOSController(QObject):
         except Exception as e:
             logger.debug(f"[Briefing] scheduler: {e}")
 
+    def _tick_vector_pruner(self) -> None:
+        if self.vector_pruner is None:
+            return
+        try:
+            stats = self.vector_pruner.run_gc_cycle()
+            if stats.get("tombstoned") or stats.get("purged"):
+                logger.info("[VectorGC] %s", stats)
+        except Exception as e:
+            logger.debug(f"[OS] vector gc: {e}")
+
+    def handle_vector_gc_command(self) -> str:
+        if self.vector_pruner is None:
+            return "[VectorGC] coordinator not initialized"
+        stats = self.vector_pruner.run_gc_cycle()
+        lines = self.vector_pruner.stats_lines()
+        lines.append(
+            f"  run: tombstoned={stats.get('tombstoned', 0)} "
+            f"purged={stats.get('purged', 0)}"
+        )
+        return "\n".join(lines)
+
     def _tick_db_maintenance(self) -> None:
         if self._thinking:
             return
@@ -648,6 +676,7 @@ class HwidoOSController(QObject):
             for op, stats in (results or {}).items():
                 if stats.get("ok"):
                     self.hud.append_learning_log(f"[DB 유지] {op} — {stats}")
+            self._tick_vector_pruner()
         except Exception as e:
             logger.debug(f"[DB 유지] tick: {e}")
 
@@ -1157,6 +1186,15 @@ class HwidoOSController(QObject):
                     msg += "\n(강제 checkpoint+vacuum 실행됨)"
             except Exception as e:
                 msg = f"DB 명령 오류 ({type(e).__name__})"
+            self.hud.append_chat(f"[HWIDO]\n{msg}", is_user=False)
+            return
+
+        if low_stripped.startswith("!벡터") or low_stripped.startswith("!vectorgc"):
+            self.hud.append_chat(f"[마스터] {text}", is_user=True)
+            try:
+                msg = self.handle_vector_gc_command()
+            except Exception as e:
+                msg = f"VectorGC 오류 ({type(e).__name__})"
             self.hud.append_chat(f"[HWIDO]\n{msg}", is_user=False)
             return
 

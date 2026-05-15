@@ -247,6 +247,19 @@ HWIDO_HEALING_DISCORD_ALERT=0
 HWIDO_HEALING_DAILY_DIGEST=1
 HWIDO_HEALING_STREAK_ALERT=3
 
+# v32.4-A Vector index pruning (기본 OFF — 켜면 tombstone+grace purge)
+# HWIDO_EMBEDDING_GC=0
+# HWIDO_EMBEDDING_STALE_DAYS=90
+# HWIDO_EMBEDDING_GRACE_DAYS=30
+# HWIDO_EMBEDDING_GC_BATCH=200
+# HWIDO_EMBEDDING_GC_DRY=0
+
+# v32.4-C TOTP vault (Argon2id wrap + 30d rotation + 24h dual)
+# HWIDO_TOTP_VAULT=1
+# HWIDO_TOTP_KEK=
+# HWIDO_TOTP_ROTATE_DAYS=30
+# HWIDO_TOTP_DUAL_HOURS=24
+
 # ══════════════════════════════════════════════════════════════════════
 # 보안 주의사항
 # ══════════════════════════════════════════════════════════════════════

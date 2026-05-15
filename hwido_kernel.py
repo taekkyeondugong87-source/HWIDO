@@ -126,6 +126,7 @@ class MemoryManager:
         self._cache = deque(maxlen=500)
         self._chroma_client = None
         self._chroma_collection = None
+        self._vector_pruner = None
         self._init_chromadb()
         self._ephemeral_until = 0.0
         self._ephemeral_slots = 0
@@ -452,12 +453,20 @@ class MemoryManager:
             if embedding is not None:
                 try:
                     doc_id = f"doc_{abs(hash(content[:100]))}"
+                    meta = {
+                        "source": source,
+                        "domain": domain,
+                        "ts": datetime.now().isoformat(),
+                        "phase": "active",
+                        "embedding_hash": hash_val,
+                    }
                     self._chroma_collection.add(
                         documents=[content[:2000]],
                         embeddings=[embedding],
-                        metadatas=[{"source": source, "domain": domain, "ts": datetime.now().isoformat()}],
+                        metadatas=[meta],
                         ids=[doc_id],
                     )
+                    self._pruner_upsert(hash_val, source)
                     logger.info(f"[Memory] ✅ VDB 저장: {source[:30]} → {domain}")
                 except Exception as e:
                     logger.debug(f"[Memory] ChromaDB add 실패(임베딩 OK): {e}")
@@ -528,12 +537,20 @@ class MemoryManager:
             if embedding is not None:
                 try:
                     doc_id = f"lpdf_{body_hash[:40]}"
+                    meta = {
+                        "source": source,
+                        "domain": ing_domain,
+                        "ts": datetime.now().isoformat(),
+                        "phase": "active",
+                        "embedding_hash": hash_val,
+                    }
                     self._chroma_collection.add(
                         documents=[raw[:2000]],
                         embeddings=[embedding],
-                        metadatas=[{"source": source, "domain": ing_domain, "ts": datetime.now().isoformat()}],
+                        metadatas=[meta],
                         ids=[doc_id],
                     )
+                    self._pruner_upsert(hash_val, source)
                     logger.info(f"[Memory] ✅ 로컬 PDF 청크: {source[:36]} → {ing_domain} axis={axis_label or '-'}")
                 except Exception as e:
                     logger.debug(f"[Memory] 로컬 PDF Chroma add 실패(임베딩 OK): {e}")
@@ -736,23 +753,57 @@ class MemoryManager:
             pass
         return f"자기화 통합 {len(parts)}조각"
     
+    def _pruner_upsert(self, embedding_hash: str, source_doc: str) -> None:
+        try:
+            pr = self._get_vector_pruner()
+            if pr is not None:
+                pr.upsert_on_ingest(embedding_hash, source_doc)
+        except Exception as e:
+            logger.debug(f"[Memory] pruner upsert: {e}")
+
+    def _get_vector_pruner(self):
+        if self._vector_pruner is None:
+            try:
+                from hwido_vector_pruner import VectorPrunerCoordinator
+
+                self._vector_pruner = VectorPrunerCoordinator(self)
+            except Exception as e:
+                logger.debug(f"[Memory] vector pruner init: {e}")
+        return self._vector_pruner
+
     def get_axioms_for_query(self, query: str, limit: int = 5) -> List[Dict]:
         """ChromaDB 벡터 검색 — 실패 시 SQLite/캐시 폴백."""
         if self._chroma_collection:
             query_embedding = _embed_with_visibility(query, task_type="retrieval_query")
             if query_embedding is not None:
                 try:
-                    results = self._chroma_collection.query(
-                        query_embeddings=[query_embedding],
-                        n_results=limit,
-                    )
+                    pr = self._get_vector_pruner()
+                    where = pr.chroma_where_active() if pr else None
+                    kwargs = {
+                        "query_embeddings": [query_embedding],
+                        "n_results": limit,
+                    }
+                    if where:
+                        kwargs["where"] = where
+                    results = self._chroma_collection.query(**kwargs)
                     axioms = []
                     if results and results.get("documents"):
                         docs0 = results["documents"][0] if results["documents"] else []
                         metas0 = results.get("metadatas", [[]])[0] if results.get("metadatas") else []
                         for doc, meta in zip(docs0, metas0):
                             meta = meta or {}
+                            if meta.get("phase") == "tombstone":
+                                continue
                             axioms.append({"content": doc, "source": meta.get("source", "unknown")})
+                        if pr and axioms:
+                            try:
+                                from hwido_vector_pruner import hits_from_chroma_results
+
+                                pr.record_observations(
+                                    hits_from_chroma_results(results, limit)
+                                )
+                            except Exception as e:
+                                logger.debug(f"[Memory] pruner observe: {e}")
                     if axioms:
                         return axioms
                 except Exception as e:
