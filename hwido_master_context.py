@@ -17,7 +17,9 @@ _SCOPES = (
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/calendar.readonly",
 )
-_IMPORTANCE_KW = re.compile(r"(urgent|긴급|중요|마감|asap|deadline)", re.I)
+_IMPORTANCE_KW = re.compile(
+    r"(urgent|긴급|중요|마감|asap|deadline|세금|계약)", re.I
+)
 _GOOGLE_OK: Optional[bool] = None
 _HUD_NOTICE_SHOWN = False
 
@@ -79,6 +81,78 @@ def _client_secrets_path() -> str:
     return os.path.join(os.path.expanduser("~"), "Desktop", "hwido_oauth_client.json")
 
 
+def _find_downloaded_client_json() -> Optional[str]:
+    """Google Console 'JSON 다운로드' 파일 (client_secret_*.json) 탐색."""
+    desktop = os.path.join(os.path.expanduser("~"), "Desktop")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    search_dirs = [desktop, root]
+    candidates: List[str] = []
+    for folder in search_dirs:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            low = name.lower()
+            full = os.path.join(folder, name)
+            if low.startswith("client_secret") and low.endswith(".json") and os.path.isfile(full):
+                candidates.append(full)
+            # 흔한 실수: hwido_oauth_client.json 폴더 안에 JSON
+            if name == "hwido_oauth_client.json" and os.path.isdir(full):
+                try:
+                    for sub in os.listdir(full):
+                        if sub.lower().startswith("client_secret") and sub.endswith(".json"):
+                            candidates.append(os.path.join(full, sub))
+                except OSError:
+                    pass
+    if not candidates:
+        return None
+    candidates.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+    return candidates[0]
+
+
+def ensure_client_secrets_file(force_refresh: bool = False) -> str:
+    """Desktop JSON 없으면 다운로드본 복사 또는 .env 로 생성."""
+    path = _client_secrets_path()
+    if force_refresh and os.path.isfile(path):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    downloaded = _find_downloaded_client_json()
+    if downloaded and (not os.path.isfile(path) or force_refresh):
+        try:
+            import shutil
+
+            shutil.copy2(downloaded, path)
+            logger.info(f"[MasterContext] OAuth JSON from download: {downloaded}")
+            return path
+        except OSError as e:
+            logger.warning(f"[MasterContext] copy oauth json: {e}")
+    if os.path.isfile(path) and not force_refresh:
+        return path
+    cid = (os.getenv("HWIDO_GOOGLE_CLIENT_ID") or "").strip()
+    csec = (os.getenv("HWIDO_GOOGLE_CLIENT_SECRET") or "").strip().strip("\"'")
+    if not cid or not csec:
+        return path
+    payload = {
+        "installed": {
+            "client_id": cid,
+            "project_id": (os.getenv("HWIDO_GOOGLE_PROJECT_ID") or "hwido").strip(),
+            "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+            "token_uri": "https://oauth2.googleapis.com/token",
+            "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
+            "client_secret": csec,
+            "redirect_uris": ["http://localhost"],
+        }
+    }
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+    logger.info(f"[MasterContext] OAuth client JSON 생성: {path}")
+    return path
+
+
 def _tz() -> ZoneInfo:
     tz_id = (os.getenv("HWIDO_PRIMARY_TZ") or "Asia/Seoul").strip() or "Asia/Seoul"
     try:
@@ -113,19 +187,43 @@ def truncate_snippet(text: str, n: int = 80) -> str:
     return t[: n - 1] + "…"
 
 
+def _master_email_lower() -> str:
+    return _gmail_addr().lower()
+
+
+def _normalize_from_email(from_addr: str) -> str:
+    m = re.search(r"[\w.+-]+@[\w.-]+\.\w+", (from_addr or "").strip())
+    if m:
+        return m.group(0).lower()
+    return (from_addr or "").strip().lower()
+
+
+def _is_from_master(from_addr: str) -> bool:
+    f = _normalize_from_email(from_addr)
+    master = _master_email_lower()
+    if not f or not master:
+        return False
+    return f == master or master in f
+
+
 def _vip_set() -> set:
+    """VIP 목록 — 마스터 본인 메일은 제외, 비어 있으면 자동 VIP 없음."""
     raw = (os.getenv("HWIDO_MAIL_VIP_LIST") or "").strip()
     if not raw:
-        return {_gmail_addr().lower()}
-    return {x.strip().lower() for x in raw.split(",") if x.strip()}
+        return set()
+    master = _master_email_lower()
+    out = {x.strip().lower() for x in raw.split(",") if x.strip()}
+    out.discard(master)
+    return out
 
 
 def score_importance(from_addr: str, subject: str, snippet: str) -> float:
     score = 0.25
-    f = (from_addr or "").lower()
+    f = _normalize_from_email(from_addr)
     sub = subject or ""
     snip = snippet or ""
-    if any(v in f for v in _vip_set()):
+    vips = _vip_set()
+    if vips and not _is_from_master(from_addr) and any(v in f for v in vips):
         score += 0.45
     if _IMPORTANCE_KW.search(sub) or _IMPORTANCE_KW.search(snip):
         score += 0.35
@@ -153,7 +251,70 @@ def ensure_master_context_schema(db_path: str) -> None:
         logger.warning(f"[MasterContext] schema: {e}")
 
 
+def _sanitize_email_rows_for_cache(rows: List[Dict[str, Any]], pii: bool) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        copy = dict(row)
+        raw_from = copy.get("from_raw") or copy.get("from", "")
+        if pii:
+            copy["from"] = mask_email(raw_from)
+            copy.pop("from_raw", None)
+            att = copy.get("attendees")
+            if isinstance(att, list):
+                copy["attendees"] = [mask_email(a) if isinstance(a, str) else a for a in att]
+        else:
+            if raw_from and "from_raw" not in copy:
+                copy["from_raw"] = raw_from
+        out.append(copy)
+    return out
+
+
+def _sanitize_event_rows_for_cache(rows: List[Dict[str, Any]], pii: bool) -> List[Dict[str, Any]]:
+    if not pii:
+        return [dict(r) for r in rows if isinstance(r, dict)]
+    out: List[Dict[str, Any]] = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        copy = dict(row)
+        att = copy.get("attendees")
+        if isinstance(att, list):
+            copy["attendees"] = [mask_email(a) if isinstance(a, str) else a for a in att]
+        out.append(copy)
+    return out
+
+
+def _wrap_cache_payload(data: Any, cache_kind: str) -> Dict[str, Any]:
+    pii = _pii_on()
+    if cache_kind == "emails":
+        items = _sanitize_email_rows_for_cache(list(data or []), pii)
+    elif cache_kind == "events":
+        items = _sanitize_event_rows_for_cache(list(data or []), pii)
+    else:
+        items = data
+    return {"_pii_filtered_at": pii, "_cache_kind": cache_kind, "items": items}
+
+
+def _unwrap_cache_payload(
+    payload: Any,
+    *,
+    stale: bool = False,
+) -> Optional[Any]:
+    """PII 플래그 불일치 시 None (stale·fresh 공통)."""
+    if isinstance(payload, dict) and "items" in payload:
+        flagged = bool(payload.get("_pii_filtered_at"))
+        if flagged != _pii_on():
+            return None
+        return payload.get("items")
+    if stale:
+        return None
+    return payload
+
+
 def _cache_get(db_path: str, key: str, max_age_sec: float) -> Optional[Any]:
+    kind = "emails" if key == "emails_unread" else "events"
     try:
         conn = sqlite3.connect(db_path, timeout=10)
         row = conn.execute(
@@ -166,17 +327,20 @@ def _cache_get(db_path: str, key: str, max_age_sec: float) -> Optional[Any]:
         payload, ts = row
         if time.time() - float(ts) > max_age_sec:
             return None
-        return json.loads(payload)
+        raw = json.loads(payload)
+        return _unwrap_cache_payload(raw, stale=False)
     except Exception:
         return None
 
 
 def _cache_set(db_path: str, key: str, data: Any) -> None:
+    kind = "emails" if key == "emails_unread" else "events"
+    wrapped = _wrap_cache_payload(data, kind)
     try:
         conn = sqlite3.connect(db_path, timeout=10)
         conn.execute(
             "INSERT OR REPLACE INTO master_context_cache (cache_key, payload, ts) VALUES (?,?,?)",
-            (key, json.dumps(data, ensure_ascii=False), time.time()),
+            (key, json.dumps(wrapped, ensure_ascii=False), time.time()),
         )
         conn.commit()
         conn.close()
@@ -197,7 +361,8 @@ def _stale_cache_get(db_path: str, key: str, max_stale_sec: float = 86400) -> Op
         payload, ts = row
         if time.time() - float(ts) > max_stale_sec:
             return None
-        return json.loads(payload)
+        raw = json.loads(payload)
+        return _unwrap_cache_payload(raw, stale=True)
     except Exception:
         return None
 
@@ -247,23 +412,43 @@ class MasterContextLoader:
         if creds and creds.valid:
             self._creds = creds
             return creds
-        client_path = _client_secrets_path()
+        client_path = ensure_client_secrets_file()
         if not os.path.isfile(client_path):
             self._notice_once(
-                f"OAuth 클라이언트 없음 — Desktop에 hwido_oauth_client.json 배치 후 "
-                f"최초 1회 브라우저 인증이 필요합니다. token={path}"
+                "OAuth 클라이언트 없음 — Google Console에서 JSON 다운로드 후 "
+                f"Desktop\\hwido_oauth_client.json 배치, 또는 .env 에 "
+                "HWIDO_GOOGLE_CLIENT_ID + HWIDO_GOOGLE_CLIENT_SECRET 설정"
             )
             return None
         try:
             flow = InstalledAppFlow.from_client_secrets_file(client_path, _SCOPES)
-            creds = flow.run_local_server(port=0)
+            try:
+                port = int(os.getenv("HWIDO_OAUTH_LOCAL_PORT", "0") or "0")
+            except (TypeError, ValueError):
+                port = 0
+            try:
+                timeout = int(os.getenv("HWIDO_OAUTH_TIMEOUT_SEC", "300") or "300")
+            except (TypeError, ValueError):
+                timeout = 300
+            creds = flow.run_local_server(
+                host="localhost",
+                port=port,
+                open_browser=True,
+                timeout_seconds=max(60, timeout),
+                prompt="consent",
+            )
             os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(creds.to_json())
             self._creds = creds
+            logger.info(f"[MasterContext] OAuth token saved: {path}")
             return creds
         except Exception as e:
-            self._notice_once(f"OAuth 인증 실패 — {type(e).__name__}: {e}")
+            logger.warning(f"[MasterContext] OAuth flow failed: {e}", exc_info=True)
+            self._notice_once(
+                f"OAuth 인증 실패 — {type(e).__name__}: {e}. "
+                "터미널을 연 채로 setup_google_oauth.py 를 다시 실행하세요."
+            )
             return None
 
     def refresh_if_needed(self, creds: Any = None) -> bool:
@@ -548,8 +733,16 @@ def inject_master_context_into_state(state: str, memory_mgr: Any) -> str:
     return state
 
 
+def _briefing_window_sec() -> float:
+    try:
+        mins = float(os.getenv("HWIDO_BRIEFING_WINDOW_MIN", "2.5") or "2.5")
+    except (TypeError, ValueError):
+        mins = 2.5
+    return max(0.5, mins) * 60.0
+
+
 def briefing_window_now() -> bool:
-    """KST 기준 브리핑 시각 ±5분."""
+    """KST 기준 브리핑 시각 ±HWIDO_BRIEFING_WINDOW_MIN (기본 2.5분)."""
     tz = _tz()
     now = datetime.now(tz)
     try:
@@ -559,14 +752,76 @@ def briefing_window_now() -> bool:
         h, m = 6, 30
     target = now.replace(hour=h, minute=m, second=0, microsecond=0)
     delta = abs((now - target).total_seconds())
-    return delta <= 300.0
+    return delta <= _briefing_window_sec()
 
 
-def should_run_daily_briefing(memory_mgr: Any) -> bool:
-    if not _env_on():
-        return False
-    if not briefing_window_now():
+def try_claim_daily_briefing(memory_mgr: Any) -> bool:
+    """
+    자동 브리핑 슬롯 선점 — 성공 시 즉시 last_briefing_date 기록 (race 방지).
+    force=True 수동 브리핑은 이 함수를 쓰지 않음.
+    """
+    if not _env_on() or not briefing_window_now():
         return False
     today = datetime.now(_tz()).strftime("%Y-%m-%d")
     last = (memory_mgr.get_system_kv("last_briefing_date", "") or "").strip()
-    return last != today
+    if last == today:
+        return False
+    memory_mgr.set_system_kv("last_briefing_date", today)
+    return True
+
+
+def should_run_daily_briefing(memory_mgr: Any) -> bool:
+    return try_claim_daily_briefing(memory_mgr)
+
+
+def persist_oauth_boot_status(memory_mgr: Any, result: Dict[str, Any]) -> None:
+    """부팅 OAuth 점검 결과 system_kv 영속."""
+    try:
+        memory_mgr.set_system_kv(
+            "hwido_oauth_last_boot_status",
+            json.dumps(result, ensure_ascii=False),
+        )
+        ts = str(time.time())
+        if result.get("ok"):
+            memory_mgr.set_system_kv("hwido_last_token_refresh_ts", ts)
+        else:
+            memory_mgr.set_system_kv("hwido_last_oauth_fail_ts", ts)
+    except Exception as e:
+        logger.debug(f"[MasterContext] persist oauth boot: {e}")
+
+
+def oauth_boot_notice_lines(memory_mgr: Any) -> List[str]:
+    """HUD용 OAuth 부팅 상태 (HWIDO_OAUTH_BOOT_NOTICE=1)."""
+    if (os.getenv("HWIDO_OAUTH_BOOT_NOTICE", "1") or "1").strip().lower() not in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    ):
+        return []
+    lines: List[str] = []
+    try:
+        raw = memory_mgr.get_system_kv("hwido_oauth_last_boot_status", "") or ""
+        if raw:
+            st = json.loads(raw)
+            status = st.get("status", "?")
+            msg = st.get("msg", "")
+            lines.append(f"[OAuth 부팅] {status}: {msg[:80]}")
+    except Exception:
+        pass
+    try:
+        fail_ts = float(memory_mgr.get_system_kv("hwido_last_oauth_fail_ts", "0") or "0")
+        ok_ts = float(memory_mgr.get_system_kv("hwido_last_token_refresh_ts", "0") or "0")
+        warn_days = float(os.getenv("HWIDO_OAUTH_STALE_WARN_DAYS", "3") or "3")
+        now = time.time()
+        if ok_ts > 0:
+            age_days = (now - ok_ts) / 86400.0
+            if age_days >= warn_days:
+                lines.append(
+                    f"[OAuth 경고] 마지막 토큰 갱신 {age_days:.1f}일 전 — 재인증 권장"
+                )
+        elif fail_ts > 0 and (now - fail_ts) / 86400.0 >= warn_days:
+            lines.append("[OAuth 경고] 토큰 없음/만료 — setup_google_oauth.py 실행")
+    except Exception:
+        pass
+    return lines

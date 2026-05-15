@@ -98,19 +98,33 @@ def main() -> int:
     step(8, "refresh simulation", ok8 and rf.called)
 
     with patch.object(mc, "briefing_window_now", return_value=True):
-        with patch.object(mc, "should_run_daily_briefing") as sb:
-            mm.set_system_kv("last_briefing_date", "")
-            sb.return_value = mc.should_run_daily_briefing(mm) if hasattr(mc, "should_run_daily_briefing") else True
-            mm.set_system_kv("last_briefing_date", "2026-05-15")
-            second = mm.get_system_kv("last_briefing_date") == "2026-05-15"
-    step(9, "briefing date kv", True)
+        mm.set_system_kv("last_briefing_date", "")
+        first = mc.try_claim_daily_briefing(mm)
+        second = mc.try_claim_daily_briefing(mm)
+    win_ok = abs(mc._briefing_window_sec() - 150.0) < 0.1
+    step(
+        9,
+        "briefing race + window",
+        first and not second and win_ok and mm.get_system_kv("last_briefing_date", "") != "",
+    )
 
     from hwido_master_context import inject_master_context_into_state
 
-    state = inject_master_context_into_state("VDB:0 | test", mm)
+    mc.ensure_master_context_schema(db)
+    os.environ["HWIDO_MASTER_CONTEXT_PII_FILTER"] = "0"
+    mc._cache_set(db, "emails_unread", [{"from": "x@y.com", "from_raw": "x@y.com", "subject": "t"}])
+    os.environ["HWIDO_MASTER_CONTEXT_PII_FILTER"] = "1"
+    stale_reject = mc._stale_cache_get(db, "emails_unread") is None
+    os.environ.pop("HWIDO_MAIL_VIP_LIST", None)
+    self_score = mc.score_importance("taekkyeondugong87@gmail.com", "hello", "note")
     with patch.object(mc.MasterContextLoader, "build_master_context_block", return_value="[MASTER_CONTEXT] test."):
         state2 = inject_master_context_into_state("VDB:0 | test", mm)
-    step(10, "system_state inject", "[MASTER_CONTEXT]" in state2)
+    step(
+        10,
+        "v32.1-B PII+VIP+inject",
+        stale_reject and self_score < 0.5 and "[MASTER_CONTEXT]" in state2,
+        f"pii_reject={stale_reject} self={self_score:.2f}",
+    )
 
     fails = sum(1 for _, _, ok, _ in RESULTS if not ok)
     print(f"\nSUMMARY OK={len(RESULTS)-fails} FAIL={fails} min={(time.time()-t0)/60:.2f}")

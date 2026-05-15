@@ -24,6 +24,8 @@ import time
 import logging
 import sqlite3
 import re
+from typing import List
+
 from PyQt5.QtWidgets import QApplication
 from PyQt5.QtCore import pyqtSignal, QObject, QThread, QTimer
 
@@ -417,6 +419,18 @@ class HwidoOSController(QObject):
         self.briefing_timer.timeout.connect(self._tick_briefing_scheduler)
         self.briefing_timer.start(60000)
 
+        self._pending_restart_reasons: List[str] = []
+        self._restart_coalesce_timer = QTimer()
+        self._restart_coalesce_timer.setSingleShot(True)
+        self._restart_coalesce_timer.timeout.connect(self._execute_batched_restart)
+        try:
+            self._restart_coalesce_ms = max(
+                3000,
+                int(os.getenv("HWIDO_RESTART_COALESCE_MS", "12000") or "12000"),
+            )
+        except (TypeError, ValueError):
+            self._restart_coalesce_ms = 12000
+
         self._worker_watchdog_fired = False
         self._response_delivered = False
         self.worker_watchdog_timer = QTimer()
@@ -429,7 +443,9 @@ class HwidoOSController(QObject):
             from hwido_auto_restart import HwidoAutoRestartWatcher, auto_restart_enabled
             if auto_restart_enabled():
                 self._restart_watcher = HwidoAutoRestartWatcher(
-                    on_restart=lambda reason: self.request_process_restart.emit(f"코드 변경:{reason}"),
+                    on_restart=lambda reason: self.schedule_process_restart(
+                        f"코드 변경:{reason}"
+                    ),
                     parent=self.app,
                 )
                 n_watched = self._restart_watcher.start()
@@ -517,6 +533,45 @@ class HwidoOSController(QObject):
                 logger.debug(f"[SelfAnalysis] 부팅 스냅샷 실패: {e}")
         
         threading.Thread(target=_boot_self_analysis, daemon=True, name="BootSelfAnalysis").start()
+
+        def _boot_startup_sync():
+            delay = float(os.getenv("HWIDO_BOOT_SYNC_DELAY_SEC", "4") or "4")
+            time.sleep(max(1.0, delay))
+            if os.getenv("HWIDO_BOOT_STARTUP_SYNC", "1").strip().lower() in (
+                "0",
+                "false",
+                "no",
+                "off",
+            ):
+                return
+            try:
+                from hwido_startup_sync import run_boot_startup_bundle
+
+                bundle = run_boot_startup_bundle(
+                    self.kernel.memory_manager,
+                    self.kernel.toolbox,
+                    hud_log=lambda m: self.hud.append_learning_log(m),
+                )
+                reasons = list(bundle.get("restart_reasons") or [])
+                if reasons and os.getenv("HWIDO_RESTART_AFTER_MAINTAIN", "1").strip().lower() in (
+                    "1",
+                    "true",
+                    "yes",
+                    "on",
+                ):
+                    boot_delay = int(
+                        os.getenv("HWIDO_BOOT_RESTART_DELAY_MS", "2500") or "2500"
+                    )
+                    QTimer.singleShot(
+                        max(500, boot_delay),
+                        lambda: self.schedule_process_restart(
+                            "; ".join(reasons), flush_now=True
+                        ),
+                    )
+            except Exception as e:
+                logger.warning(f"[OS] boot startup sync: {e}")
+
+        threading.Thread(target=_boot_startup_sync, daemon=True, name="BootStartupSync").start()
         
         logger.info(
             f"[OS] v25.0 Apex AGI Nexus 컨트롤러 초기화 완료 "
@@ -547,15 +602,8 @@ class HwidoOSController(QObject):
     def _run_morning_briefing(self, force: bool = False) -> str:
         try:
             from hwido_master_context import build_morning_briefing
-            from datetime import datetime
-            from zoneinfo import ZoneInfo
 
             mm = self.kernel.memory_manager
-            if not force:
-                today = datetime.now(
-                    ZoneInfo(os.getenv("HWIDO_PRIMARY_TZ", "Asia/Seoul") or "Asia/Seoul")
-                ).strftime("%Y-%m-%d")
-                mm.set_system_kv("last_briefing_date", today)
             msg = build_morning_briefing(mm, getattr(self.brain, "router", None))
             if os.getenv("HWIDO_BRIEFING_DISCORD", "0").strip().lower() in (
                 "1",
@@ -1529,6 +1577,8 @@ class HwidoOSController(QObject):
             self.progress_timer.stop()
             self.task_queue_timer.stop()
             self.worker_watchdog_timer.stop()
+            self.briefing_timer.stop()
+            self._restart_coalesce_timer.stop()
         except Exception:
             pass
         
@@ -1539,15 +1589,43 @@ class HwidoOSController(QObject):
         
         logger.info("[OS] 시스템 정상 종료")
     
+    def schedule_process_restart(self, reason: str, *, flush_now: bool = False) -> None:
+        """
+        재시작 요청을 모아 한 번에 실행 (중간 업데이트마다 재부팅 방지).
+        flush_now=True: 부팅 일괄 점검 직후 등, 대기 없이 즉시 1회 재시작.
+        """
+        r = (reason or "").strip()
+        if r and r not in self._pending_restart_reasons:
+            self._pending_restart_reasons.append(r)
+        if not self._pending_restart_reasons:
+            return
+        if flush_now:
+            self._restart_coalesce_timer.stop()
+            self._execute_batched_restart()
+            return
+        self._restart_coalesce_timer.start(self._restart_coalesce_ms)
+
+    def _execute_batched_restart(self) -> None:
+        reasons = list(self._pending_restart_reasons)
+        self._pending_restart_reasons.clear()
+        if not reasons:
+            return
+        combined = "; ".join(reasons[:8])
+        if len(reasons) > 8:
+            combined += f" (+{len(reasons) - 8})"
+        self._on_request_process_restart(combined)
+
     def _on_request_process_restart(self, reason: str):
         """자가 유지보수 등으로 패키지·런타임 설정이 바뀐 뒤 동일 프로세스 인자로 재기동."""
         try:
-            self.hud.append_learning_log(f"[SYS] 업데이트 적용 후 재시작합니다 ({reason})")
+            self.hud.append_learning_log(
+                f"[SYS] 업데이트 일괄 적용 후 재시작합니다 ({reason})"
+            )
         except Exception:
             pass
         try:
             from hwido_auto_restart import relaunch_current_process
-            
+
             delay = int(os.getenv("HWIDO_RESTART_DELAY_MS", "900") or 900)
             relaunch_current_process(delay_ms=max(200, min(5000, delay)))
         except Exception as e:
@@ -1763,7 +1841,7 @@ class HwidoOSController(QObject):
                 ):
                     if getattr(self.kernel.toolbox, "_last_maintain_restart_requested", False):
                         self.kernel.toolbox._last_maintain_restart_requested = False
-                        self.request_process_restart.emit("self_maintain")
+                        self.schedule_process_restart("self_maintain")
                 
                 try:
                     from hwido_learning_cycle import run_periodic_memory_integration
