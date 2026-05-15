@@ -81,6 +81,14 @@ NATURAL_INTENT_PATTERNS: Dict[str, List[str]] = {
         r"상황\s*요약",
         r"오늘.*뭐",
     ],
+    "graph_viz": [
+        r"그래프\s*보여",
+        r"신경망\s*시각",
+        r"지식\s*지도",
+        r"학습\s*그래프",
+        r"시각화",
+        r"네트워크\s*보여",
+    ],
     "curiosity": [
         r"호기심",
         r"새로움",
@@ -131,5 +139,6 @@ def natural_intent_to_command(intent: str) -> Optional[str]:
         "calendar_today": "!일정",
         "calendar_week": "!주간일정",
         "briefing_now": "!브리핑",
+        "graph_viz": "!그래프",
     }
     return mapping.get(intent)

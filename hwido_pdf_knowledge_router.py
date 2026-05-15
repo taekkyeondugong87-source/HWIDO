@@ -13,8 +13,10 @@ import hashlib
 import json
 import logging
 import os
+import random
 import re
 import sqlite3
+import time
 from collections import deque
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -578,9 +580,13 @@ def ensure_pdf_graph_tables(db_path: str) -> None:
                 hash TEXT PRIMARY KEY,
                 first_pdf TEXT,
                 axis TEXT,
-                ref_count INTEGER NOT NULL DEFAULT 1
+                ref_count INTEGER NOT NULL DEFAULT 1,
+                created_ts REAL
             )"""
         )
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(chunk_hashes)").fetchall()}
+        if "created_ts" not in cols:
+            conn.execute("ALTER TABLE chunk_hashes ADD COLUMN created_ts REAL")
         conn.execute(
             """CREATE TABLE IF NOT EXISTS chunk_edges (
                 chunk_a TEXT NOT NULL,
@@ -625,8 +631,8 @@ def check_chunk_duplicate(
             return True, h
         pdf_tag = (source or "")[:120]
         conn.execute(
-            "INSERT INTO chunk_hashes (hash, first_pdf, axis, ref_count) VALUES (?,?,?,1)",
-            (h, pdf_tag, axis or "general"),
+            "INSERT INTO chunk_hashes (hash, first_pdf, axis, ref_count, created_ts) VALUES (?,?,?,1,?)",
+            (h, pdf_tag, axis or "general", time.time()),
         )
         conn.commit()
         return False, h
@@ -843,13 +849,81 @@ def pdf_refine_cumulative_report_line(memory_mgr: Any) -> str:
     try:
         cum_dup = int(memory_mgr.get_system_kv("pdf_dedup_total", "0") or 0)
         cum_edge = int(memory_mgr.get_system_kv("pdf_edge_total", "0") or 0)
-        if cum_dup <= 0 and cum_edge <= 0:
+        viz_line = ""
+        try:
+            from hwido_pdf_graph_viz import pdf_viz_neural_network_line
+
+            viz_line = pdf_viz_neural_network_line(memory_mgr)
+        except Exception:
+            pass
+        if cum_dup <= 0 and cum_edge <= 0 and not viz_line:
             return ""
-        return (
-            f"지금까지 PDF 중복 {cum_dup}개 정리, 추론 연결 {cum_edge}개 형성했어요."
-        )
+        parts = []
+        if cum_dup > 0 or cum_edge > 0:
+            parts.append(
+                f"지금까지 PDF 중복 {cum_dup}개 정리, 추론 연결 {cum_edge}개 형성했어요."
+            )
+        if viz_line:
+            parts.append(viz_line)
+        return " ".join(parts)
     except Exception:
         return ""
+
+
+def migrate_chunk_hashes_created_ts(
+    db_path: str,
+    memory_mgr: Any = None,
+) -> int:
+    """
+    chunk_hashes.created_ts 멱등 백필.
+    system_kv pdf_chunk_hashes_ts_migrated=1 이후 스킵.
+    """
+    if not db_path:
+        return 0
+    ensure_pdf_graph_tables(db_path)
+    conn = sqlite3.connect(db_path, timeout=15)
+    updated = 0
+    try:
+        migrated = False
+        if memory_mgr is not None:
+            migrated = (memory_mgr.get_system_kv("pdf_chunk_hashes_ts_migrated", "") or "") == "1"
+        if not migrated:
+            try:
+                row = conn.execute(
+                    "SELECT v FROM system_kv WHERE k='pdf_chunk_hashes_ts_migrated' LIMIT 1"
+                ).fetchone()
+                migrated = row and str(row[0]) == "1"
+            except Exception:
+                pass
+        if migrated:
+            return 0
+        rows = conn.execute(
+            "SELECT hash FROM chunk_hashes WHERE created_ts IS NULL"
+        ).fetchall()
+        now = time.time()
+        for (h,) in rows:
+            ts = now - random.uniform(0, 7 * 86400)
+            conn.execute(
+                "UPDATE chunk_hashes SET created_ts=? WHERE hash=?",
+                (ts, h),
+            )
+            updated += 1
+        conn.commit()
+        if memory_mgr is not None:
+            memory_mgr.set_system_kv("pdf_chunk_hashes_ts_migrated", "1")
+        else:
+            conn.execute(
+                "INSERT OR REPLACE INTO system_kv (k, v) VALUES (?, ?)",
+                ("pdf_chunk_hashes_ts_migrated", "1"),
+            )
+            conn.commit()
+        if updated:
+            logger.info(f"[PdfRouter] chunk_hashes created_ts 백필: {updated}행")
+    except Exception as e:
+        logger.debug(f"[PdfRouter] created_ts migrate: {e}")
+    finally:
+        conn.close()
+    return updated
 
 
 def _migrate_chunk_edges_dedup(db_path: str) -> int:

@@ -572,6 +572,21 @@ class HwidoOSController(QObject):
                 logger.warning(f"[OS] boot startup sync: {e}")
 
         threading.Thread(target=_boot_startup_sync, daemon=True, name="BootStartupSync").start()
+
+        def _boot_viz_hint():
+            time.sleep(5.5)
+            try:
+                mm = self.kernel.memory_manager
+                if (mm.get_system_kv("hwido_viz_boot_notice_shown", "") or "") == "1":
+                    return
+                mm.set_system_kv("hwido_viz_boot_notice_shown", "1")
+                self.hud.append_learning_log(
+                    "[휘도 시각화] !그래프 입력으로 지식 신경망 브라우저 오픈"
+                )
+            except Exception as e:
+                logger.debug(f"[Viz] boot hint: {e}")
+
+        threading.Thread(target=_boot_viz_hint, daemon=True, name="BootVizHint").start()
         
         logger.info(
             f"[OS] v25.0 Apex AGI Nexus 컨트롤러 초기화 완료 "
@@ -913,6 +928,7 @@ class HwidoOSController(QObject):
                         "calendar_today": "오늘 일정",
                         "calendar_week": "주간 일정",
                         "briefing_now": "아침 브리핑",
+                        "graph_viz": "지식 그래프 시각화",
                     }
                     self.hud.append_learning_log(
                         f"[자연어] {log_labels.get(nat, nat)} → {cmd}"
@@ -1114,6 +1130,34 @@ class HwidoOSController(QObject):
             self.hud.append_chat(f"[마스터] {text}", is_user=True)
             self.hud.append_learning_log("· !브리핑 — 즉시 아침 브리핑")
             msg = self._run_morning_briefing(force=True)
+            self.hud.append_chat(f"[HWIDO] {msg}", is_user=False)
+            return
+
+        if low_stripped.startswith("!그래프"):
+            self.hud.append_chat(f"[마스터] {text}", is_user=True)
+            rest = stripped[len("!그래프") :].strip().lower()
+            mode = "default"
+            log_tag = "지식 신경망"
+            if "의식" in rest:
+                mode = "consciousness"
+                log_tag = "의식 대시보드"
+            elif "시간" in rest:
+                mode = "temporal"
+                log_tag = "시간 진화"
+            elif "전체" in rest:
+                mode = "all"
+                log_tag = "전체 시각화"
+            self.hud.append_learning_log(f"· !그래프 — {log_tag}")
+            try:
+                from hwido_pdf_graph_viz import run_graph_viz_command
+
+                msg = run_graph_viz_command(
+                    self.kernel.memory_manager,
+                    mode=mode,
+                    hud_log=lambda m: self.hud.append_learning_log(m),
+                )
+            except Exception as e:
+                msg = f"그래프 시각화 오류 ({type(e).__name__})"
             self.hud.append_chat(f"[HWIDO] {msg}", is_user=False)
             return
 
