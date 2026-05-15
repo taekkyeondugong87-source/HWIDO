@@ -722,6 +722,25 @@ class HwidoOSController(QObject):
         except Exception as e:
             logger.debug(f"[DB 유지] tick: {e}")
 
+    def _format_db_size_log(self, label: str) -> str:
+        """!DB 강제 시 BEFORE/AFTER 일관 로그 (DEBT-01)."""
+        try:
+            from pathlib import Path
+
+            root = Path(__file__).resolve().parent
+            db = root / "hwido_agi_memory.db"
+            wal = root / "hwido_agi_memory.db-wal"
+            shm = root / "hwido_agi_memory.db-shm"
+            db_mb = db.stat().st_size / 1024 / 1024 if db.exists() else 0.0
+            wal_mb = wal.stat().st_size / 1024 / 1024 if wal.exists() else 0.0
+            shm_mb = shm.stat().st_size / 1024 / 1024 if shm.exists() else 0.0
+            return (
+                f"[DB-{label}] db={db_mb:.2f}MB wal={wal_mb:.2f}MB "
+                f"shm={shm_mb:.2f}MB ts={int(time.time())}"
+            )
+        except Exception as e:
+            return f"[DB-{label}] log_failed: {type(e).__name__}"
+
     def handle_db_command(self) -> str:
         if self.db_maint is None:
             return "[DB] coordinator not initialized"
@@ -1220,9 +1239,27 @@ class HwidoOSController(QObject):
                 )
                 if force and self.db_maint is not None:
                     self.hud.append_learning_log("· !DB 강제 — checkpoint + VACUUM")
-                    self.db_maint.force_compact(
+                    t0_force = time.time()
+                    before_ln = self._format_db_size_log("BEFORE")
+                    logger.info(before_ln)
+                    self.hud.append_learning_log(before_ln)
+                    fc_result = self.db_maint.force_compact(
                         hud_cb=lambda m: self.hud.append_learning_log(m)
                     )
+                    after_ln = self._format_db_size_log("AFTER")
+                    logger.info(after_ln)
+                    self.hud.append_learning_log(after_ln)
+                    cp = (fc_result or {}).get("checkpoint") or {}
+                    vac = (fc_result or {}).get("vacuum") or {}
+                    delta_ln = (
+                        f"[DB-DELTA] checkpoint_ok={cp.get('ok')} "
+                        f"vacuum_ok={vac.get('ok')} "
+                        f"duration={int((time.time() - t0_force) * 1000)}ms"
+                    )
+                    logger.info(delta_ln)
+                    self.hud.append_learning_log(delta_ln)
+                    logger.info("[DB-DONE] !DB 강제 완료")
+                    self.hud.append_learning_log("[DB-DONE] !DB 강제 완료")
                 msg = self.handle_db_command()
                 if force:
                     msg += "\n(강제 checkpoint+vacuum 실행됨)"
