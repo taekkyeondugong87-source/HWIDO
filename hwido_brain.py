@@ -1300,10 +1300,26 @@ class CognitiveRouter:
                     self._engine_stats["gemini"]["fail"] += 1
                     return None
                 self._engine_stats["gemini"]["fail"] += 1
+                try:
+                    from hwido_self_healing import heal_http_status
+
+                    mm = getattr(getattr(self, "synthesizer", None), "memory", None)
+                    heal_http_status(response.status, "gemini", "", memory_mgr=mm)
+                except Exception:
+                    pass
                 return None
         except Exception as e:
             logger.debug(f"[Brain] Gemini 실패: {e}")
             self._engine_stats["gemini"]["fail"] += 1
+            try:
+                from hwido_self_healing import heal_exception
+
+                mm = getattr(getattr(self, "synthesizer", None), "memory", None)
+                hr = heal_exception(e, {"engine": "gemini"}, memory_mgr=mm)
+                if hr.recovered and hr.message:
+                    logger.info("[Self-Healing] %s — %s", hr.category, hr.message)
+            except Exception:
+                pass
             return None
     
     async def _try_openrouter(self, user_input: str, context_axioms: str, system_state: str) -> Optional[str]:
@@ -1346,10 +1362,24 @@ class CognitiveRouter:
                     self._engine_stats["openrouter"]["fail"] += 1
                     return None
                 self._engine_stats["openrouter"]["fail"] += 1
+                try:
+                    from hwido_self_healing import heal_http_status
+
+                    mm = getattr(getattr(self, "synthesizer", None), "memory", None)
+                    heal_http_status(response.status, "openrouter", "", memory_mgr=mm)
+                except Exception:
+                    pass
                 return None
         except Exception as e:
             logger.debug(f"[Brain] OpenRouter 실패: {e}")
             self._engine_stats["openrouter"]["fail"] += 1
+            try:
+                from hwido_self_healing import heal_exception
+
+                mm = getattr(getattr(self, "synthesizer", None), "memory", None)
+                heal_exception(e, {"engine": "openrouter"}, memory_mgr=mm)
+            except Exception:
+                pass
             return None
     
     async def _try_local_llm(
@@ -1497,10 +1527,24 @@ class CognitiveRouter:
                     self._engine_stats["groq"]["fail"] += 1
                     return None
                 self._engine_stats["groq"]["fail"] += 1
+                try:
+                    from hwido_self_healing import heal_http_status
+
+                    mm = getattr(getattr(self, "synthesizer", None), "memory", None)
+                    heal_http_status(response.status, "groq", "", memory_mgr=mm)
+                except Exception:
+                    pass
                 return None
         except Exception as e:
             logger.debug(f"[Brain] Groq 실패: {e}")
             self._engine_stats["groq"]["fail"] += 1
+            try:
+                from hwido_self_healing import heal_exception
+
+                mm = getattr(getattr(self, "synthesizer", None), "memory", None)
+                heal_exception(e, {"engine": "groq"}, memory_mgr=mm)
+            except Exception:
+                pass
             return None
     
     def _diagnose_all_failed(self) -> str:

@@ -665,6 +665,24 @@ class HwidoOSController(QObject):
             f"  analyze:    {la.get('elapsed_ms', '-')}ms"
         )
 
+    def _maybe_daily_healing_digest(self) -> None:
+        """매일 첫 입력 시 어제 자가 복구 1줄 (0건이면 생략)."""
+        try:
+            mm = self.kernel.memory_manager
+            today = time.strftime("%Y-%m-%d")
+            if mm.get_system_kv("hwido_healing_digest_shown", "") == today:
+                return
+            from hwido_self_healing import get_global_registry
+
+            line = get_global_registry(mm).daily_digest()
+            if "무장애" in line:
+                line = ""
+            mm.set_system_kv("hwido_healing_digest_shown", today)
+            if line.strip():
+                self.hud.append_learning_log(line)
+        except Exception:
+            pass
+
     def _run_morning_briefing(self, force: bool = False) -> str:
         try:
             from hwido_master_context import build_morning_briefing
@@ -927,6 +945,14 @@ class HwidoOSController(QObject):
                     ).start()
         except Exception as e:
             logger.debug(f"[OS] PDF graph migrate: {e}")
+        try:
+            from hwido_self_healing import get_global_registry
+
+            get_global_registry(self.kernel.memory_manager)
+            self.hud.append_learning_log("[v32.3] 자가 복구 회로 8카테고리 등록")
+        except Exception as e:
+            logger.debug(f"[OS] self-healing init: {e}")
+
         def _boot_db_checkpoint() -> None:
             time.sleep(30)
             try:
@@ -994,6 +1020,7 @@ class HwidoOSController(QObject):
         low_stripped = stripped.lower()
         if self.db_maint is not None:
             self.db_maint.notify_user_input()
+        self._maybe_daily_healing_digest()
 
         _hypothetical_turn = False
         try:
@@ -1029,6 +1056,7 @@ class HwidoOSController(QObject):
                         "calendar_week": "주간 일정",
                         "briefing_now": "아침 브리핑",
                         "graph_viz": "지식 그래프 시각화",
+                        "diagnose": "자가 복구·진단",
                     }
                     self.hud.append_learning_log(
                         f"[자연어] {log_labels.get(nat, nat)} → {cmd}"
@@ -1132,6 +1160,22 @@ class HwidoOSController(QObject):
             self.hud.append_chat(f"[HWIDO]\n{msg}", is_user=False)
             return
 
+        if low_stripped.startswith("!진단"):
+            self.hud.append_chat(f"[마스터] {text}", is_user=True)
+            try:
+                from hwido_self_healing import get_global_registry
+
+                reg = get_global_registry(self.kernel.memory_manager)
+                if "7d" in low_stripped or "7일" in stripped:
+                    msg = reg.format_diagnose_report(
+                        self.kernel.memory_manager, hours=168.0
+                    )
+                else:
+                    msg = reg.daily_digest()
+            except Exception as e:
+                msg = f"진단 오류 ({type(e).__name__})"
+            self.hud.append_chat(f"[HWIDO]\n{msg}", is_user=False)
+            return
 
         if stripped == "!설치자동" or low_stripped == "!설치자동":
             self.hud.append_chat(f"[마스터] {text}", is_user=True)

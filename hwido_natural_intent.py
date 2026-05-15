@@ -97,6 +97,22 @@ NATURAL_INTENT_PATTERNS: Dict[str, List[str]] = {
         r"novelty",
         r"내재\s*동기",
     ],
+    "diagnose": [
+        r"진단",
+        r"문제\s*있",
+        r"오류\s*있",
+        r"오류\s*어때",
+        r"자가\s*복구",
+        r"자가치유",
+        r"헬스\s*체크",
+        r"헬스체크",
+    ],
+    "db_status": [
+        r"DB\s*정리",
+        r"데이터베이스\s*상태",
+        r"db\s*상태",
+        r"디비\s*상태",
+    ],
     "active_inference": [
         r"다음에\s*뭐\s*할",
         r"내\s*다음\s*행동",
@@ -140,5 +156,7 @@ def natural_intent_to_command(intent: str) -> Optional[str]:
         "calendar_week": "!주간일정",
         "briefing_now": "!브리핑",
         "graph_viz": "!그래프",
+        "diagnose": "!진단",
+        "db_status": "!DB",
     }
     return mapping.get(intent)

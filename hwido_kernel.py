@@ -252,6 +252,29 @@ class MemoryManager:
                 return str(row[0])
         except Exception as e:
             logger.debug(f"[Memory] get_system_kv: {e}")
+            try:
+                from hwido_self_healing import heal_exception
+
+                hr = heal_exception(e, {"op": "get_system_kv", "key": k, "db_path": self.db_path}, memory_mgr=self)
+                if not hr.recovered and "locked" in str(e).lower():
+                    try:
+                        from hwido_self_healing import get_global_registry
+
+                        get_global_registry(self).resolve_category(
+                            "sqlite_busy", {"err": str(e), "db_path": self.db_path}
+                        )
+                    except Exception:
+                        pass
+                if hr.recovered:
+                    conn = sqlite3.connect(self.db_path, timeout=10)
+                    row = conn.execute(
+                        "SELECT v FROM system_kv WHERE k = ? LIMIT 1", (k,)
+                    ).fetchone()
+                    conn.close()
+                    if row and row[0] is not None:
+                        return str(row[0])
+            except Exception:
+                pass
         return default
     
     def set_system_kv(self, key: str, value: str) -> None:
@@ -270,6 +293,12 @@ class MemoryManager:
             conn.close()
         except Exception as e:
             logger.debug(f"[Memory] set_system_kv: {e}")
+            try:
+                from hwido_self_healing import heal_exception
+
+                heal_exception(e, {"op": "set_system_kv", "key": k}, memory_mgr=self)
+            except Exception:
+                pass
     
     def bump_autonomous_cycle_total(self) -> int:
         """

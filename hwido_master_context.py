@@ -711,6 +711,16 @@ def build_morning_briefing(memory_mgr: Any, brain_router: Any = None) -> str:
             lines.append(f"φ 어제 근사 {d_avg:.2f} / 7일 평균 {w7:.2f} (Δ{delta:+.2f})")
     except Exception:
         pass
+    if (os.getenv("HWIDO_HEALING_DAILY_DIGEST", "1") or "1").strip() in ("1", "true", "yes", "on"):
+        try:
+            from hwido_self_healing import get_global_registry
+
+            digest = get_global_registry(memory_mgr).daily_digest()
+            if digest and "무장애" not in digest:
+                lines.append("")
+                lines.append(digest)
+        except Exception:
+            pass
     return "\n".join(lines)
 
 
