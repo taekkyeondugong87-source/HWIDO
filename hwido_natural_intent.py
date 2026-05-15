@@ -61,6 +61,26 @@ NATURAL_INTENT_PATTERNS: Dict[str, List[str]] = {
         r"pc에\s*뭐",
         r"현재\s*pc",
     ],
+    "mail_check": [
+        r"(메일|이메일|편지).*(있어|왔어|확인)",
+        r"중요한\s*메일",
+        r"읽지\s*않은",
+        r"메일\s*있",
+    ],
+    "calendar_today": [
+        r"오늘.*(일정|스케줄|약속|미팅|회의)",
+        r"(일정|스케줄).*(오늘|알려)",
+    ],
+    "calendar_week": [
+        r"(이번\s*주|일주일).*(일정|스케줄)",
+        r"주간\s*일정",
+    ],
+    "briefing_now": [
+        r"브리핑",
+        r"아침\s*보고",
+        r"상황\s*요약",
+        r"오늘.*뭐",
+    ],
     "curiosity": [
         r"호기심",
         r"새로움",
@@ -107,5 +127,9 @@ def natural_intent_to_command(intent: str) -> Optional[str]:
         "self_capability": "!역량",
         "active_inference": "!능동추론",
         "curiosity": "!호기심",
+        "mail_check": "!메일",
+        "calendar_today": "!일정",
+        "calendar_week": "!주간일정",
+        "briefing_now": "!브리핑",
     }
     return mapping.get(intent)

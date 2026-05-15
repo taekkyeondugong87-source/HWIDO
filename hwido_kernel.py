@@ -2100,11 +2100,18 @@ class HwidoKernel:
             pass
         try:
             from hwido_self_analysis import build_system_snapshot_compact
-            
+
             snap = build_system_snapshot_compact()
-            return f"{ws_block}{clock}\n{hint_block}{base}\n{snap[:1500]}"
+            state = f"{ws_block}{clock}\n{hint_block}{base}\n{snap[:1500]}"
         except Exception:
-            return f"{ws_block}{clock}\n{hint_block}{base}"
+            state = f"{ws_block}{clock}\n{hint_block}{base}"
+        try:
+            from hwido_master_context import inject_master_context_into_state
+
+            state = inject_master_context_into_state(state, self.memory_manager)
+        except Exception:
+            pass
+        return state
     
     def get_status(self) -> Dict:
         import psutil

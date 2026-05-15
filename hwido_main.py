@@ -413,6 +413,10 @@ class HwidoOSController(QObject):
             int(os.getenv("HWIDO_TASK_QUEUE_POLL_MS", "3000") or 3000)
         )
 
+        self.briefing_timer = QTimer()
+        self.briefing_timer.timeout.connect(self._tick_briefing_scheduler)
+        self.briefing_timer.start(60000)
+
         self._worker_watchdog_fired = False
         self._response_delivered = False
         self.worker_watchdog_timer = QTimer()
@@ -459,6 +463,7 @@ class HwidoOSController(QObject):
             "HwidoOffline",
             "HwidoSelfCoding",
             "HwidoRelational",
+            "HwidoMasterContext",
         ):
             logging.getLogger(name).addHandler(self._hud_log_handler)
         
@@ -527,6 +532,48 @@ class HwidoOSController(QObject):
             self.hud.update_task_queue_bar(list(router.pending_task_queue or []))
         except Exception as e:
             logger.debug(f"[HUD] task queue bar: {e}")
+
+    def _tick_briefing_scheduler(self) -> None:
+        try:
+            from hwido_master_context import should_run_daily_briefing
+
+            if should_run_daily_briefing(self.kernel.memory_manager):
+                msg = self._run_morning_briefing(force=False)
+                self.hud.append_chat(f"[HWIDO 브리핑] {msg[:3500]}", is_user=False)
+                self.hud.append_learning_log("· 06:30 자동 아침 브리핑")
+        except Exception as e:
+            logger.debug(f"[Briefing] scheduler: {e}")
+
+    def _run_morning_briefing(self, force: bool = False) -> str:
+        try:
+            from hwido_master_context import build_morning_briefing
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+
+            mm = self.kernel.memory_manager
+            if not force:
+                today = datetime.now(
+                    ZoneInfo(os.getenv("HWIDO_PRIMARY_TZ", "Asia/Seoul") or "Asia/Seoul")
+                ).strftime("%Y-%m-%d")
+                mm.set_system_kv("last_briefing_date", today)
+            msg = build_morning_briefing(mm, getattr(self.brain, "router", None))
+            if os.getenv("HWIDO_BRIEFING_DISCORD", "0").strip().lower() in (
+                "1",
+                "true",
+                "yes",
+                "on",
+            ):
+                try:
+                    wh = (os.getenv("DISCORD_WEBHOOK_URL") or "").strip()
+                    if wh:
+                        import requests
+
+                        requests.post(wh, json={"content": msg[:1900]}, timeout=12)
+                except Exception:
+                    pass
+            return msg
+        except Exception as e:
+            return f"브리핑 생성 중 오류 ({type(e).__name__})"
 
     def _maybe_show_task_toast(self) -> None:
         try:
@@ -814,6 +861,10 @@ class HwidoOSController(QObject):
                         "self_capability": "역량·PC 접근 질의",
                         "active_inference": "능동 추론·다음 행동 예측",
                         "curiosity": "호기심·새로움 보고",
+                        "mail_check": "메일 확인",
+                        "calendar_today": "오늘 일정",
+                        "calendar_week": "주간 일정",
+                        "briefing_now": "아침 브리핑",
                     }
                     self.hud.append_learning_log(
                         f"[자연어] {log_labels.get(nat, nat)} → {cmd}"
@@ -965,6 +1016,56 @@ class HwidoOSController(QObject):
                 msg = build_curiosity_report(self.kernel.memory_manager)
             except Exception as e:
                 msg = f"호기심 보고 오류 ({type(e).__name__})"
+            self.hud.append_chat(f"[HWIDO] {msg}", is_user=False)
+            return
+
+        if low_stripped.startswith("!메일"):
+            self.hud.append_chat(f"[마스터] {text}", is_user=True)
+            self.hud.append_learning_log("· !메일 — Gmail 미읽음")
+            try:
+                from hwido_master_context import MasterContextLoader, format_mail_report
+
+                loader = MasterContextLoader(self.kernel.memory_manager)
+                msg = format_mail_report(loader.fetch_unread_emails(force_refresh=True))
+            except Exception as e:
+                msg = f"메일 조회 오류 ({type(e).__name__})"
+            self.hud.append_chat(f"[HWIDO] {msg}", is_user=False)
+            return
+
+        if low_stripped.startswith("!일정"):
+            self.hud.append_chat(f"[마스터] {text}", is_user=True)
+            self.hud.append_learning_log("· !일정 — Google Calendar 오늘")
+            try:
+                from hwido_master_context import MasterContextLoader, format_events_report
+
+                loader = MasterContextLoader(self.kernel.memory_manager)
+                msg = format_events_report(
+                    loader.fetch_today_events(force_refresh=True), "오늘 일정"
+                )
+            except Exception as e:
+                msg = f"일정 조회 오류 ({type(e).__name__})"
+            self.hud.append_chat(f"[HWIDO] {msg}", is_user=False)
+            return
+
+        if low_stripped.startswith("!주간일정"):
+            self.hud.append_chat(f"[마스터] {text}", is_user=True)
+            self.hud.append_learning_log("· !주간일정 — 7일")
+            try:
+                from hwido_master_context import MasterContextLoader, format_events_report
+
+                loader = MasterContextLoader(self.kernel.memory_manager)
+                msg = format_events_report(
+                    loader.fetch_week_events(force_refresh=True), "이번 주 일정"
+                )
+            except Exception as e:
+                msg = f"주간 일정 오류 ({type(e).__name__})"
+            self.hud.append_chat(f"[HWIDO] {msg}", is_user=False)
+            return
+
+        if low_stripped.startswith("!브리핑"):
+            self.hud.append_chat(f"[마스터] {text}", is_user=True)
+            self.hud.append_learning_log("· !브리핑 — 즉시 아침 브리핑")
+            msg = self._run_morning_briefing(force=True)
             self.hud.append_chat(f"[HWIDO] {msg}", is_user=False)
             return
 
