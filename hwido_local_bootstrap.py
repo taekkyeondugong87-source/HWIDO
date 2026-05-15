@@ -275,6 +275,28 @@ def run_automatic_install_thread(hud) -> None:
         )
         log(f"[휘도 설치 2/3] 완료 ({time.time() - t2:.1f}초)")
 
+        if check_sentence_transformers():
+            log(
+                "· pip 완료 — .env 에 HWIDO_LOCAL_EMBEDDINGS=1 (Chroma 끈 상태: HWIDO_DISABLE_CHROMA=1) "
+                "후 재시작하면 로컬 임베딩 회로가 켜져요."
+            )
+            if os.getenv("HWIDO_LOCAL_EMBEDDINGS", "0").strip().lower() in (
+                "1",
+                "true",
+                "yes",
+                "on",
+            ):
+                log("[휘도 설치 2b] 로컬 임베딩 모델 워밍업(최초 1회, 수 분 걸릴 수 있음)")
+                try:
+                    from hwido_local_embeddings import probe_local_embed
+
+                    if probe_local_embed():
+                        log("· 로컬 임베딩 모델 로드 OK — PDF·뉴스 벡터화 준비됨")
+                    else:
+                        log("· 모델 로드는 재시작 후 첫 PDF 학습 때 다시 시도돼요.")
+                except Exception as e:
+                    log(f"· 워밍업 스킵: {type(e).__name__}")
+
         log("[휘도 설치 3/3] Ollama 모델 pull 단계 시작")
         t3 = time.time()
         exe = shutil.which("ollama")
