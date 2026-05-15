@@ -73,7 +73,9 @@ def main() -> int:
             row and row[0] is not None and row[1],
             f"until={row[1] if row else None}",
         )
-        old_code = pyotp.TOTP(secret).now()
+        import hwido_totp_vault as tv
+
+        old_code = tv._totp_code_at(secret, int(time.time()) // 30)
         grace_ok = vault.verify("test", old_code)
         conn = sqlite3.connect(db)
         ev = conn.execute(

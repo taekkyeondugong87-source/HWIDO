@@ -1,20 +1,35 @@
-"""v32.4-C: TOTP vault — Argon2id KEK, AES-GCM, 30d rotation, 24h dual grace."""
+"""v32.4-C: TOTP vault — Argon2id KEK, AES-GCM, rotation, 24h grace (Hardening-α)."""
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import logging
 import os
 import secrets
 import sqlite3
+import struct
 import time
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 logger = logging.getLogger("hwido.totp_vault")
 
 DEFAULT_SERVICE = "hwido"
+_KEYRING_SERVICE = "hwido_totp"
+_KEYRING_USER = "master_kek"
+_LEGACY_KEYRING_SERVICE = "hwido"
+_LEGACY_KEYRING_USER = "totp_kek"
 
 
-class TOTPVaultDecryptError(Exception):
-    """KEK 복호화 실패 — 평문 secret 노출 금지."""
+class TOTPVaultError(Exception):
+    pass
+
+
+class TOTPVaultDecryptError(TOTPVaultError):
+    """평문/길이 정보 절대 노출 금지."""
+
+    def __init__(self) -> None:
+        super().__init__("totp_decrypt_failed")
 
 
 def _rotation_days() -> int:
@@ -34,8 +49,28 @@ def _argon2_memory_kb() -> int:
     return mb * 1024
 
 
+def _connect(db_path: str) -> sqlite3.Connection:
+    return sqlite3.connect(db_path, timeout=5.0, isolation_level=None)
+
+
+def migrate_keyring_v32_4(log: Optional[logging.Logger] = None) -> None:
+    """C-10: hwido/totp_kek → hwido_totp/master_kek."""
+    lg = log or logger
+    try:
+        import keyring
+
+        if keyring.get_password(_KEYRING_SERVICE, _KEYRING_USER):
+            return
+        old = keyring.get_password(_LEGACY_KEYRING_SERVICE, _LEGACY_KEYRING_USER)
+        if old:
+            keyring.set_password(_KEYRING_SERVICE, _KEYRING_USER, old)
+            lg.info("keyring_migrated: hwido/totp_kek -> hwido_totp/master_kek")
+    except Exception as e:
+        lg.warning("keyring_migration_skipped: %s", type(e).__name__)
+
+
 def ensure_totp_vault_schema(db_path: str) -> None:
-    conn = sqlite3.connect(db_path, timeout=10)
+    conn = _connect(db_path)
     try:
         cols = [r[1] for r in conn.execute("PRAGMA table_info(totp_secrets)").fetchall()]
         if cols and "service_id" not in cols:
@@ -61,9 +96,7 @@ def ensure_totp_vault_schema(db_path: str) -> None:
             ts INTEGER NOT NULL,
             detail TEXT)"""
         )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_trl_ts ON totp_rotation_log(ts)"
-        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_trl_ts ON totp_rotation_log(ts)")
         conn.commit()
     finally:
         conn.close()
@@ -80,28 +113,29 @@ def _resolve_kek_password(kek_password: Optional[str] = None) -> bytes:
             or ""
         ).strip()
         if not raw:
-            raise TOTPVaultDecryptError("HWIDO_TOTP_KEK not set (env provider)")
+            raise TOTPVaultDecryptError()
         return raw.encode("utf-8")
     if provider == "file":
         path = os.getenv("HWIDO_TOTP_KEK_FILE", "")
         if not path or not os.path.isfile(path):
-            raise TOTPVaultDecryptError("HWIDO_TOTP_KEK_FILE missing")
+            raise TOTPVaultDecryptError()
         with open(path, "r", encoding="utf-8") as f:
             return f.read().strip().encode("utf-8")
     if provider == "keyring":
+        migrate_keyring_v32_4()
         try:
             import keyring
 
-            val = keyring.get_password("hwido", "totp_kek")
+            val = keyring.get_password(_KEYRING_SERVICE, _KEYRING_USER)
             if val:
                 return val.encode("utf-8")
         except Exception as e:
-            logger.debug("[TOTPVault] keyring: %s", e)
+            logger.debug("[TOTPVault] keyring: %s", type(e).__name__)
         raw = (os.getenv("HWIDO_TOTP_KEK") or "").strip()
         if raw:
             return raw.encode("utf-8")
-        raise TOTPVaultDecryptError("keyring KEK missing; set HWIDO_TOTP_KEK or keyring hwido/totp_kek")
-    raise TOTPVaultDecryptError(f"unknown KEK provider: {provider}")
+        raise TOTPVaultDecryptError()
+    raise TOTPVaultDecryptError()
 
 
 def _derive_key(kek: bytes, salt: bytes) -> bytes:
@@ -113,17 +147,15 @@ def _derive_key(kek: bytes, salt: bytes) -> bytes:
             salt=salt,
             time_cost=_argon2_time(),
             memory_cost=_argon2_memory_kb(),
-            parallelism=1,
+            parallelism=2,
             hash_len=32,
             type=Type.ID,
         )
     except ImportError:
-        import hashlib
-
         return hashlib.scrypt(kek, salt=salt, n=2**14, r=8, p=1, dklen=32)
 
 
-def _wrap_secret(secret_b32: str, kek: bytes) -> tuple[bytes, bytes, bytes]:
+def _wrap_secret(secret_b32: str, kek: bytes) -> Tuple[bytes, bytes, bytes]:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
     salt = secrets.token_bytes(16)
@@ -139,8 +171,40 @@ def _unwrap_secret(wrapped: bytes, salt: bytes, nonce: bytes, kek: bytes) -> str
     try:
         key = _derive_key(kek, salt)
         return AESGCM(key).decrypt(nonce, wrapped, None).decode("utf-8")
-    except Exception as e:
-        raise TOTPVaultDecryptError(str(e)) from e
+    except Exception:
+        raise TOTPVaultDecryptError()
+
+
+def _totp_code_at(secret_b32: str, counter: int) -> str:
+    try:
+        key = base64.b32decode(secret_b32.upper().replace(" ", ""), casefold=True)
+    except Exception:
+        return ""
+    msg = struct.pack(">Q", counter)
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    o = digest[-1] & 0x0F
+    truncated = (
+        (digest[o] & 0x7F) << 24
+        | (digest[o + 1] & 0xFF) << 16
+        | (digest[o + 2] & 0xFF) << 8
+        | (digest[o + 3] & 0xFF)
+    )
+    return str(truncated % 1_000_000).zfill(6)
+
+
+def verify_secret_constant_time(
+    secret_b32: str, code: str, now: int, window: int = 1
+) -> bool:
+    """HMAC-SHA1 TOTP + hmac.compare_digest (±window steps)."""
+    target = str(code).zfill(6)
+    if len(target) != 6 or not target.isdigit():
+        return False
+    for offset in range(-window, window + 1):
+        counter = (now // 30) + offset
+        candidate = _totp_code_at(secret_b32, counter)
+        if candidate and hmac.compare_digest(candidate, target):
+            return True
+    return False
 
 
 class TOTPVault:
@@ -152,15 +216,32 @@ class TOTPVault:
     def _kek(self) -> bytes:
         return _resolve_kek_password(self._kek_password)
 
-    def _log(self, service_id: str, event: str, detail: str = "") -> None:
-        conn = sqlite3.connect(self.db_path, timeout=10)
+    def _heal_forward(self, category: str, **detail: object) -> None:
         try:
+            from hwido_self_healing import heal_exception
+
+            heal_exception(
+                RuntimeError(f"{category}: {detail}"),
+                {"category_hint": category, **{k: str(v) for k, v in detail.items()}},
+            )
+        except Exception:
+            pass
+
+    def _log(self, service_id: str, event: str, detail: str = "") -> None:
+        conn = _connect(self.db_path)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 """INSERT INTO totp_rotation_log (service_id, event, ts, detail)
                    VALUES (?,?,?,?)""",
                 (service_id, event[:64], int(time.time()), detail[:500]),
             )
-            conn.commit()
+            conn.execute("COMMIT")
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
         finally:
             conn.close()
 
@@ -169,8 +250,9 @@ class TOTPVault:
         wrapped, salt, nonce = _wrap_secret(secret_b32.strip(), kek)
         now = int(time.time())
         due = now + _rotation_days() * 86400
-        conn = sqlite3.connect(self.db_path, timeout=10)
+        conn = _connect(self.db_path)
         try:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 """INSERT OR REPLACE INTO totp_secrets
                    (service_id, wrapped_secret, kek_salt, nonce, rotation_due,
@@ -178,24 +260,16 @@ class TOTPVault:
                    VALUES (?,?,?,?,?,NULL,NULL,?,?)""",
                 (service_id, wrapped, salt, nonce, due, now, now),
             )
-            conn.commit()
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
         finally:
             conn.close()
         self._log(service_id, "store", "initial")
 
-    def _decrypt_row(
-        self, wrapped: bytes, salt: bytes, nonce: bytes
-    ) -> str:
-        return _unwrap_secret(wrapped, salt, nonce, self._kek())
-
-    def get_code(self, service_id: str, at_ts: Optional[int] = None) -> str:
-        import pyotp
-
-        secret = self._load_active_secret(service_id)
-        return pyotp.TOTP(secret).at(at_ts or int(time.time()))
-
-    def _load_active_secret(self, service_id: str) -> str:
-        conn = sqlite3.connect(self.db_path, timeout=10)
+    def _unwrap_current(self, service_id: str) -> str:
+        conn = _connect(self.db_path)
         try:
             row = conn.execute(
                 """SELECT wrapped_secret, kek_salt, nonce FROM totp_secrets
@@ -205,78 +279,91 @@ class TOTPVault:
         finally:
             conn.close()
         if not row:
-            raise TOTPVaultDecryptError(f"no secret for {service_id}")
-        return self._decrypt_row(row[0], row[1], row[2])
+            raise TOTPVaultDecryptError()
+        return _unwrap_secret(row[0], row[1], row[2], self._kek())
 
-    def verify(self, service_id: str, code: str) -> bool:
-        import pyotp
+    def _unwrap_pack(self, pack: bytes) -> str:
+        if not pack or len(pack) <= 28:
+            raise TOTPVaultDecryptError()
+        salt, nonce, ct = pack[:16], pack[16:28], pack[28:]
+        return _unwrap_secret(ct, salt, nonce, self._kek())
 
-        c = (code or "").strip().replace(" ", "")
-        if not c.isdigit() or len(c) != 6:
-            return False
-        w = int(os.getenv("HWIDO_OTP_VALID_WINDOW", "1") or 1)
-        w = max(0, min(w, 4))
-        now = int(time.time())
-
-        def _try_secret(secret: str, grace: bool = False) -> bool:
-            try:
-                ok = bool(pyotp.TOTP(secret).verify(c, valid_window=w))
-                if ok and grace:
-                    self._log(service_id, "grace_used", "previous_wrapped")
-                return ok
-            except Exception:
-                return False
-
+    def _unwrap_previous_if_valid(
+        self, service_id: str, now: int
+    ) -> Tuple[Optional[str], Optional[int]]:
+        conn = _connect(self.db_path)
         try:
-            conn = sqlite3.connect(self.db_path, timeout=10)
             row = conn.execute(
-                """SELECT wrapped_secret, kek_salt, nonce,
-                          previous_wrapped, previous_until
-                   FROM totp_secrets WHERE service_id=?""",
+                """SELECT previous_wrapped, previous_until FROM totp_secrets
+                   WHERE service_id=?""",
                 (service_id,),
             ).fetchone()
-            conn.close()
-        except Exception as e:
-            self._log(service_id, "verify_fail", str(e)[:200])
-            return False
-
-        if not row:
-            return False
-
-        try:
-            cur_sec = self._decrypt_row(row[0], row[1], row[2])
-            if _try_secret(cur_sec):
-                return True
+            if not row or row[0] is None:
+                return None, None
+            prev_wrapped, prev_until = row[0], row[1]
+            if prev_until is None or int(prev_until) <= now:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    """UPDATE totp_secrets SET previous_wrapped=NULL, previous_until=NULL
+                       WHERE service_id=?""",
+                    (service_id,),
+                )
+                conn.execute("COMMIT")
+                self._log(
+                    service_id,
+                    "grace_expired_cleared",
+                    f"until_was={prev_until}",
+                )
+                return None, None
+            secret_b32 = self._unwrap_pack(prev_wrapped)
+            return secret_b32, int(prev_until)
         except TOTPVaultDecryptError:
-            self._log(service_id, "verify_fail", "decrypt_current")
-            raise
-
-        prev, until = row[3], row[4]
-        if prev and until and now <= int(until):
+            self._heal_forward("totp_decrypt_failed", service_id=service_id, phase="previous")
+            return None, None
+        except Exception:
             try:
-                prev_sec = self._decrypt_previous(service_id, prev, row[1], row[2])
-                return _try_secret(prev_sec, grace=True)
-            except TOTPVaultDecryptError:
-                self._log(service_id, "verify_fail", "decrypt_previous")
-                raise
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            return None, None
+        finally:
+            conn.close()
+
+    def get_code(self, service_id: str, at_ts: Optional[int] = None) -> str:
+        secret = self._unwrap_current(service_id)
+        counter = int((at_ts or time.time())) // 30
+        return _totp_code_at(secret, counter)
+
+    def verify(self, service_id: str, code: str) -> bool:
+        valid_window = 1
+        now = int(time.time())
+        target = str(code).strip().replace(" ", "").zfill(6)
+        if len(target) != 6 or not target.isdigit():
+            return False
+        try:
+            current_secret = self._unwrap_current(service_id)
+        except TOTPVaultDecryptError:
+            self._heal_forward("totp_decrypt_failed", service_id=service_id)
+            return False
+
+        if verify_secret_constant_time(current_secret, target, now, valid_window):
+            return True
+
+        prev_secret, prev_until = self._unwrap_previous_if_valid(service_id, now)
+        if not prev_secret:
+            self._log(service_id, "verify_fail", "no_match")
+            return False
+        if verify_secret_constant_time(prev_secret, target, now, valid_window):
+            self._log(service_id, "grace_used", f"until={prev_until}")
+            return True
         self._log(service_id, "verify_fail", "no_match")
         return False
 
-    def _decrypt_previous(
-        self, service_id: str, prev_blob: bytes, cur_salt: bytes, cur_nonce: bytes
-    ) -> str:
-        if prev_blob and len(prev_blob) > 28:
-            salt, nonce, ct = prev_blob[:16], prev_blob[16:28], prev_blob[28:]
-            return _unwrap_secret(ct, salt, nonce, self._kek())
-        if prev_blob and len(prev_blob) > 12:
-            return _unwrap_secret(prev_blob[12:], cur_salt, prev_blob[:12], self._kek())
-        return self._decrypt_row(prev_blob, cur_salt, cur_nonce)
-
     def rotate(self, service_id: str, new_secret_b32: str) -> None:
-        conn = sqlite3.connect(self.db_path, timeout=10)
+        conn = _connect(self.db_path)
         try:
             row = conn.execute(
-                """SELECT wrapped_secret, kek_salt, nonce, rotation_due
+                """SELECT wrapped_secret, kek_salt, nonce, created_at
                    FROM totp_secrets WHERE service_id=?""",
                 (service_id,),
             ).fetchone()
@@ -292,17 +379,11 @@ class TOTPVault:
         created_at = now
         if row:
             prev_pack = row[1] + row[2] + row[0]
-            conn2 = sqlite3.connect(self.db_path, timeout=10)
-            cr = conn2.execute(
-                "SELECT created_at FROM totp_secrets WHERE service_id=?",
-                (service_id,),
-            ).fetchone()
-            conn2.close()
-            if cr:
-                created_at = int(cr[0])
+            created_at = int(row[3])
 
-        conn = sqlite3.connect(self.db_path, timeout=10)
+        conn = _connect(self.db_path)
         try:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 """INSERT OR REPLACE INTO totp_secrets
                    (service_id, wrapped_secret, kek_salt, nonce, rotation_due,
@@ -320,29 +401,31 @@ class TOTPVault:
                     now,
                 ),
             )
-            conn.commit()
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
         finally:
             conn.close()
         self._log(service_id, "rotate", f"due={due}")
 
-    def rotate_due(self) -> List[str]:
+    def rotate_due(self, within_days: int = 3) -> List[str]:
         now = int(time.time())
-        conn = sqlite3.connect(self.db_path, timeout=10)
+        conn = _connect(self.db_path)
         try:
             rows = conn.execute(
                 "SELECT service_id FROM totp_secrets WHERE rotation_due <= ?",
-                (now + 86400 * 3,),
+                (now + within_days * 86400,),
             ).fetchall()
         finally:
             conn.close()
         return [r[0] for r in rows]
 
     def stats(self) -> dict:
-        conn = sqlite3.connect(self.db_path, timeout=10)
+        conn = _connect(self.db_path)
         try:
             rows = conn.execute(
-                """SELECT service_id, rotation_due, previous_until
-                   FROM totp_secrets"""
+                "SELECT service_id, rotation_due, previous_until FROM totp_secrets"
             ).fetchall()
         finally:
             conn.close()
@@ -376,18 +459,18 @@ class TOTPVault:
         try:
             self.store(service_id, secret_b32)
             return True
-        except TOTPVaultDecryptError as e:
-            logger.warning("[TOTPVault] migrate failed: %s", e)
+        except TOTPVaultDecryptError:
+            logger.warning("[TOTPVault] migrate failed")
             return False
 
 
-# Back-compat aliases
 TotpVault = TOTPVault
 
 
 def verify_code_dual(code: str, valid_window: int = 1) -> bool:
+    del valid_window
     if os.getenv("HWIDO_TOTP_VAULT", "1").strip().lower() in ("0", "false", "off", "no"):
-        return _legacy_verify(code, valid_window)
+        return _legacy_verify(code)
     db = os.getenv("HWIDO_DB_PATH") or os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "hwido_agi_memory.db"
     )
@@ -397,19 +480,26 @@ def verify_code_dual(code: str, valid_window: int = 1) -> bool:
     except TOTPVaultDecryptError:
         raise
     except Exception as e:
-        logger.debug("[TOTPVault] verify_code_dual: %s", e)
-        return _legacy_verify(code, valid_window)
+        logger.debug("[TOTPVault] verify_code_dual: %s", type(e).__name__)
+        return _legacy_verify(code)
 
 
-def _legacy_verify(code: str, valid_window: int) -> bool:
+def _legacy_verify(code: str) -> bool:
     raw = (
         os.getenv("HWIDO_TOTP_SECRET") or os.getenv("HWIDO_OTP_SECRET") or ""
     ).strip().strip("\"'")
     if not raw:
         return False
-    try:
-        import pyotp
+    return verify_secret_constant_time(raw, code, int(time.time()), window=1)
 
-        return bool(pyotp.TOTP(raw).verify(code, valid_window=max(0, min(valid_window, 4))))
-    except Exception:
-        return False
+
+if __name__ == "__main__":
+    import tempfile
+
+    db = os.path.join(tempfile.gettempdir(), "totp_vault_smoke.db")
+    v = TOTPVault(db, kek_password="smoke-test-kek")
+    sec = "JBSWY3DPEHPK3PXP"
+    v.store("smoke", sec)
+    c = v.get_code("smoke")
+    assert v.verify("smoke", c)
+    print("totp_vault smoke OK", c)

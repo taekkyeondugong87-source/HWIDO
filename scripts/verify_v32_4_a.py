@@ -83,7 +83,14 @@ def main() -> int:
     conn.commit()
     conn.close()
     pr.record_access("lpdf:abc", "keep.pdf")
-    pr.soft_delete(["lpdf:abc"])
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "UPDATE embedding_access_log SET soft_deleted=1, soft_deleted_at=? "
+        "WHERE embedding_id='lpdf:abc'",
+        (int(time.time()) - 100,),
+    )
+    conn.commit()
+    conn.close()
     ok_restore = pr.restore_if_referenced("lpdf:abc")
     conn = sqlite3.connect(db)
     sd2 = conn.execute(

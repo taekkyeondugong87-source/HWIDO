@@ -379,8 +379,10 @@ class HwidoOSController(QObject):
             logger.debug(f"[OS] DB 유지보수 코디네이터: {e}")
         self.vector_pruner = None
         try:
+            from hwido_totp_vault import migrate_keyring_v32_4
             from hwido_vector_pruner import VectorPrunerCoordinator
 
+            migrate_keyring_v32_4(logger)
             self.vector_pruner = VectorPrunerCoordinator(self.kernel.memory_manager)
             self._ensure_v32_4_schema()
         except Exception as e:
