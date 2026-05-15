@@ -1,0 +1,200 @@
+# HWIDO v25.0 "MAGNUS Sovereign Lifeform" 환경 설정
+# ══════════════════════════════════════════════════════════════════════
+
+# ── 필수 설정 ─────────────────────────────────────────────────────
+# Google Gemini API 키 (필수)
+# 발급: https://aistudio.google.com/apikey
+GEMINI_API_KEY=
+
+# ── Discord 원격 제어 (옵션) ────────────────────────────────────
+# Discord 봇 토큰
+# 발급: https://discord.com/developers/applications
+DISCORD_BOT_TOKEN=
+
+# Discord 채널 ID (봇이 메시지를 보낼 채널). 비우면 MASTER_DISCORD_ID가 있을 때 **DM**으로 명령 수신.
+DISCORD_CHANNEL_ID=
+
+# 마스터 Discord User ID (본인 ID). OTP `!승인`·`!외부접근요청`을 Discord에서 쓰려면 **필수**.
+MASTER_DISCORD_ID=
+
+# Discord 웹훅 URL (옵션 - 봇 대신 사용 가능; HWIDO는 이 값만 사용)
+DISCORD_WEBHOOK_URL=
+# 부팅 시 Discord 짧은 인사(기본 끔). 켜려면 1.
+# HWIDO_BOOT_DISCORD=0
+# DISCORD_APPLICATION_ID=
+# DISCORD_PUBLIC_KEY=
+
+# ── 백업 AI 엔진 (옵션) ─────────────────────────────────────────
+# Groq API 키 (Gemini 장애 시 폴백)
+# 발급: https://console.groq.com/keys
+GROQ_API_KEY=
+
+# OpenRouter API 키 (최종 폴백)
+# 발급: https://openrouter.ai/keys
+OPENROUTER_API_KEY=
+# OpenRouter 모델 슬러그 (예: openai/gpt-4o-mini)
+# OPENROUTER_MODEL=openai/gpt-4o-mini
+
+# Generative Language API — 사용할 Gemini 모델 id
+# GEMINI_MODEL=gemini-2.0-flash
+
+# Gemini Embedding 모델(검증 완료: gemini-embedding-001 3072차원). 미설정 시 자동.
+# HWIDO_EMBED_MODEL=models/gemini-embedding-001
+
+# ChromaDB 명시적 비활성(1=비활성). Python 3.14 + PyQt5 + chromadb 1.5 Rust core
+# 의 ABI 충돌로 ACCESS_VIOLATION 이 발생하는 환경에서 사용. Python 3.14+ 이면 자동 비활성.
+# 비활성 시 SQLite axiom 검색이 의미 검색을 대체(현재 단계에서 정본).
+# HWIDO_DISABLE_CHROMA=1
+
+# Tavily 검색 API 키 (웹 검색 전용)
+TAVILY_API_KEY=
+
+# OpenAlex API 예의(권장): 학술 메타 조회 시 식별용 이메일
+# OPENALEX_MAILTO=your@email.com
+
+# 뉴스 RSS (기본: 연합·중앙·동아·한겨레·MK + BBC·Guardian·NPR 등). 비우면 기본 목록.
+# HWIDO_NEWS_RSS_KR=https://...,https://...
+# HWIDO_NEWS_RSS_INTL=https://...,https://...
+# HWIDO_NEWS_RSS_DISABLED=1
+
+# ── 자가 유지보수 (URL·RSS·학습 위키 등 런타임 JSON, 선택 pip) ───
+# HWIDO_SELF_MAINTAIN=1
+# HWIDO_SELF_MAINTAIN_INTERVAL_SEC=86400
+# 원격 JSON(허용 키만 병합): news_rss_kr, news_rss_intl, learning_wiki, arxiv_query_overrides, openalex_search_overrides
+# HWIDO_MAINTAIN_MANIFEST_URL=https://example.com/hwido-manifest.json
+# HWIDO_AUTO_PIP_UPGRADE=0
+# HWIDO_PIP_UPGRADE_INTERVAL_SEC=604800
+# HWIDO_REQUIREMENTS_FILE=requirements.txt
+# 매니페스트 병합 성공 또는 pip -r 업그레이드 완료 후 프로세스 자동 재시작(기본 1). 끄려면 0.
+# HWIDO_RESTART_AFTER_MAINTAIN=1
+# HWIDO_RESTART_DELAY_MS=900
+
+# 크래시 시 런처가 자식 프로세스를 다시 띄움 (기본 1). 단일 프로세스로만 쓰려면 0.
+# HWIDO_CRASH_AUTO_RESTART=1
+# HWIDO_CRASH_RESTART_DELAY_SEC=4
+
+# 부팅 후 ~2.5초에 시스템 자기분석 스냅샷을 메모리(DB/VDB)에 저장 (1=기본). 끄려면 0/false/no/off.
+# HWIDO_SELF_ANALYSIS_BOOT=1
+
+# Brain에 주입되는 "기준 시각" 타임존(IANA, 예: Asia/Seoul). 미설정 시 Asia/Seoul.
+# HWIDO_PRIMARY_TZ=Asia/Seoul
+
+# ── 고급 설정 (옵션) ────────────────────────────────────────────
+# Hugging Face 토큰 (모델 다운로드용)
+HF_TOKEN=
+
+# Cohere API 키 (추가 AI 엔진)
+COHERE_API_KEY=
+
+# Upstage Solar API 키
+UPSTAGE_API_KEY=
+
+# n8n Cloud (베이스 URL + API/액세스 토큰)
+# N8N_BASE_URL=https://your-instance.app.n8n.cloud
+# N8N_API_TOKEN=
+
+# Apify
+# APIFY_TOKEN=
+
+# ── 시스템 동작 설정 (옵션) ─────────────────────────────────────
+# 자율 웹 학습 루프 주기(초). 기본 90. 대화 기억은 매 턴 즉시 DB 반영(HWIDO_CHAT_MEMORY).
+# HWIDO_AUTONOMOUS_INTERVAL_SEC=90
+# 자율 학습 HUD 로그(목표/학습/뉴스 한 줄). 기본 끔(0). 상세 보려면 1.
+# HWIDO_VERBOSE_AUTONOMOUS_HUD=0
+# 자율 주기마다 HUD에 한 줄 요약(SQLite 메모 행 수 등). 기본 켬. 끄려면 0.
+# HWIDO_AUTONOMOUS_HEARTBEAT_HUD=1
+# 일반 대화 응답을 매번 Discord로 보냄(기본 끔). 켜려면 1.
+# HWIDO_DISCORD_REPORT_CHAT_REPLIES=0
+
+# HUD/Discord 대화를 기억·자아(EGO)에 반영 (1=켜기, 0=끄기)
+HWIDO_CHAT_MEMORY=1
+# HUD에 과거 대화를 길게 다시 그리기(디버그용). 기본 끔(0). 필요할 때만 1.
+# HWIDO_CHAT_HISTORY_RESTORE=0
+# (부팅 첫 인사는 HUD·Discord 모두 「마스터, 안녕하세요.」만 사용)
+# 복원할 최대 턴 수(대략). 기본 16.
+# HWIDO_CHAT_HISTORY_RESTORE_TURNS=16
+# 매 응답 생성 시 LLM 근거에 넣을 최근 대화 턴 수. 기본 8.
+# HWIDO_DIALOGUE_RECALL_TURNS=8
+# system_state에 넣을 최근 대화 스냅샷 턴 수. 기본 2.
+# HWIDO_STATE_DIALOGUE_SNAPSHOT_TURNS=2
+
+# 로컬 PDF 코퍼스: local_corpus/pdf/*.pdf 텍스트 추출 → SQLite·Chroma(기본 켬). 끄려면 0.
+# HWIDO_LOCAL_PDF_INGEST=1
+# PDF 폴더(비우면 프로젝트 내 local_corpus/pdf)
+# HWIDO_LOCAL_PDF_DIR=
+# 자율 주기당 처리할 PDF 파일 수·청크 상한
+# HWIDO_LOCAL_PDF_MAX_FILES_PER_CYCLE=2
+# HWIDO_LOCAL_PDF_MAX_CHUNKS_PER_RUN=48
+# 인제스트 후 동일 본문 local_pdf 행 정리(기본 켬). 끄려면 0.
+# HWIDO_LOCAL_PDF_DEDUPE_PASS=1
+# HWIDO_LOCAL_PDF_DEDUPE_MAX_ROWS=12000
+# 코퍼스 색인 한 줄 갱신(local_corpus|library_index, 기본 켬). 끄려면 0.
+# HWIDO_LOCAL_PDF_LIBRARY_INDEX=1
+# 전체 청크 반영 완료·추출 불가 시 원본 PDF 삭제(기본 켬). 원본 보관 시 0.
+# HWIDO_LOCAL_PDF_DELETE_AFTER_INGEST=1
+
+# 자율 루프 N회마다 최근 메모 줄을 묶어 VDB consolidated_slice로 재저장(연결·복습). 0=끔. 기본 6.
+# HWIDO_INTEGRATION_EVERY_N=4
+
+# 1이면 마스터 입력을 줄 단위로도 identity_shard에 저장(용량·중복↑). 기본 0.
+# HWIDO_SHARD_USER_LINES=0
+
+# Gemini로 대화 턴 짧은 해석을 integration_notes에 추가(1=켜기). GEMINI_API_KEY 필요.
+# HWIDO_DEEP_INTERPRET=0
+
+# 프로젝트 루트 이하 파일 덮어쓰기(.env 제외). 미설정 시 허용. 끄려면 0.
+# HWIDO_SELF_MUTATION_ALLOWED=0
+
+# HWIDO 데이터·자체 경로 보호: Google Authenticator — Base32 비밀키(.env에만, Git 금지)
+# HWIDO_OTP_SECRET=JBSWY3DPEHPK3PXP
+# 시계 오차 허용 스텝(기본 1, 최대 4)
+# HWIDO_OTP_VALID_WINDOW=1
+
+# 승인 창 유지(초), OTP 통과 후 보조 슬롯(초)
+# HWIDO_APPROVAL_CODE_TTL_SEC=900
+# HWIDO_APPROVAL_ACTION_WINDOW_SEC=180
+
+# HWIDO 자체(.py·DB·chroma 등) 조작 허용 창(초). !승인 성공 시 부여.
+# HWIDO_SELF_GUARD_WINDOW_SEC=300
+
+# HWIDO_OTP_MAX_FAILS=5
+# HWIDO_OTP_LOCKOUT_SEC=300
+# HUD에서 OTP 승인 결과를 Discord로도 알림(감사). unset이면 Discord 입력 경로만 알림.
+# HWIDO_SECURITY_EVENT_DISCORD=all
+
+# PC 전권: 미설정 시 켜짐(`!pc` 임의 셸·브라우저 등). 제한하려면 HWIDO_FULL_PC=0
+# HWIDO_FULL_PC=0
+
+# v30.2 응답 워커 최대 대기(초) — 초과 시 HUD 응급 응답
+# HWIDO_WORKER_MAX_SEC=90
+
+# v31.0 Active Inference (FEP) — 기본 OFF
+# HWIDO_FREE_ENERGY=1
+# HWIDO_PROACTIVE_THRESHOLD=0.3
+# HWIDO_SURPRISE_WINDOW_HOURS=24
+# HWIDO_PROACTIVE_COOLDOWN_SEC=300
+# HWIDO_SURPRISE_ALARM_THRESHOLD=1.8
+
+# v30 Global Workspace + IIT φ (기본 OFF). 1이면 5-stage broadcast·HUD φ·!의식
+# HWIDO_GLOBAL_WORKSPACE=0
+# HWIDO_PHI_ALERT_THRESHOLD=0.35
+# HWIDO_PHI_WINDOW_SIZE=1000
+
+# 자동 재시작 활성화 (1=켜기, 0=끄기)
+HWIDO_AUTO_RESTART=1
+
+# 자동 재시작 디바운스 시간 (밀리초)
+HWIDO_RESTART_DEBOUNCE_MS=2200
+
+# 추가 감시 파일 (쉼표 구분)
+HWIDO_RESTART_WATCH=
+
+# ══════════════════════════════════════════════════════════════════════
+# 보안 주의사항
+# ══════════════════════════════════════════════════════════════════════
+# 
+# 1. 이 파일(.env)은 절대 Git에 커밋하지 마세요
+# 2. API 키는 절대 공유하지 마세요
+# 3. Discord 토큰이 유출되면 즉시 재발급하세요
+# 
+# ══════════════════════════════════════════════════════════════════════

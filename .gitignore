@@ -1,0 +1,53 @@
+# ── 비밀·로컬 전용 (절대 커밋 금지) ─────────────────────────────
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+secrets/
+credentials/
+
+# ── DB·벡터·캐시 (개인 데이터) ───────────────────────────────────
+hwido_agi_memory.db
+hwido_agi_memory.db-journal
+hwido_agi_memory.db-shm
+hwido_agi_memory.db-wal
+.hwido_news_digest_day
+hwido_runtime_overrides.json
+.hwido_last_self_maintain_ts
+.hwido_last_pip_upgrade_ts
+hwido_chromadb/
+*.sqlite
+*.sqlite3
+
+# ── Python ───────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+venv/
+.venv/
+env/
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# ── IDE·OS ───────────────────────────────────────────────────────
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# 로컬 학습용 PDF(용량·저작권) — 폴더 구조만 커밋
+local_corpus/pdf/*.pdf
+
+# ── 로그·임시 ───────────────────────────────────────────────────
+*.log
+tmp/
+temp/
+.cache/
+
+# ── Cursor / 에셋 (선택: 프로젝트만 공유할 때 주석 해제) ─────────
+# .cursor/
