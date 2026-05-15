@@ -45,9 +45,15 @@ def _max_nodes() -> int:
 
 def _min_similarity() -> float:
     try:
-        return float(os.getenv("HWIDO_VIZ_MIN_SIMILARITY", "0.45") or "0.45")
+        floor = float(os.getenv("HWIDO_VIZ_MIN_SIMILARITY", "0.45") or "0.45")
     except (TypeError, ValueError):
-        return 0.45
+        floor = 0.45
+    try:
+        from hwido_pdf_knowledge_router import _adaptive_sim_threshold
+
+        return min(floor, _adaptive_sim_threshold("auto"))
+    except Exception:
+        return floor
 
 
 def _temporal_days_default() -> int:

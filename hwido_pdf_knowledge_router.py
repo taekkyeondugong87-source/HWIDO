@@ -18,7 +18,7 @@ import re
 import sqlite3
 import time
 from collections import deque
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger("HwidoPdfRouter")
 
@@ -556,11 +556,53 @@ def _graph_topk() -> int:
         return 5
 
 
-def _graph_sim_threshold() -> float:
+KOREAN_RATIO_RE = re.compile(r"[가-힣]")
+_HANGUL_CHAR_RE = KOREAN_RATIO_RE
+
+
+def detect_korean_ratio(text: str) -> float:
+    if not text:
+        return 0.0
+    return len(KOREAN_RATIO_RE.findall(text)) / max(len(text), 1)
+
+
+def adaptive_similarity_threshold(text: str, env: Optional[Dict[str, str]] = None) -> float:
+    """한국어 우세(≥30%) → HWIDO_PDF_GRAPH_SIM_MIN_KOREAN, else VIZ/SIM 기본."""
+    e = env if env is not None else os.environ
+    kr_ratio = detect_korean_ratio(text or "")
+    if kr_ratio >= 0.30:
+        return float(e.get("HWIDO_PDF_GRAPH_SIM_MIN_KOREAN", "0.45") or 0.45)
     try:
-        return float(os.getenv("HWIDO_PDF_GRAPH_SIM_MIN", "0.72") or 0.72)
+        return float(
+            e.get("HWIDO_VIZ_MIN_SIMILARITY")
+            or e.get("HWIDO_PDF_GRAPH_SIM_MIN", "0.72")
+            or 0.72
+        )
     except (TypeError, ValueError):
         return 0.72
+
+
+def _korean_token_ratio(text: str) -> float:
+    return detect_korean_ratio(normalize_chunk_text(text))
+
+
+def _graph_sim_threshold() -> float:
+    return adaptive_similarity_threshold("", os.environ)
+
+
+def _adaptive_sim_threshold(
+    language: str = "auto",
+    text_a: str = "",
+    text_b: str = "",
+) -> float:
+    if (language or "auto").strip().lower() in ("ko", "korean", "kr"):
+        return adaptive_similarity_threshold("한글", os.environ)
+    if (language or "auto").strip().lower() in ("en", "english"):
+        return adaptive_similarity_threshold("english text only", os.environ)
+    combined = f"{text_a} {text_b}".strip()
+    if combined:
+        return adaptive_similarity_threshold(combined, os.environ)
+    return adaptive_similarity_threshold("", os.environ)
 
 
 def normalize_chunk_text(text: str) -> str:
@@ -687,7 +729,8 @@ def build_chunk_edges_for_batch(
     """흡수 종료 시 신규 청크와 최근 local_pdf 청크 간 유사도 edge 기록. 반환: 생성 edge 수."""
     if not new_hashes or not _pdf_graph_on():
         return 0
-    sim_min = sim_min if sim_min is not None else _graph_sim_threshold()
+    default_sim = _graph_sim_threshold()
+    sim_min = sim_min if sim_min is not None else default_sim
     topk = topk if topk is not None else _graph_topk()
     ensure_pdf_graph_tables(db_path)
     conn = sqlite3.connect(db_path, timeout=15)
@@ -724,7 +767,8 @@ def build_chunk_edges_for_batch(
                 if oh == nh:
                     continue
                 sim = _token_jaccard(nc, oc)
-                if sim >= sim_min:
+                pair_min = _adaptive_sim_threshold("auto", nc, oc)
+                if sim >= pair_min:
                     scored.append((sim, oh, _shared_axes_label(na, oa)))
             scored.sort(key=lambda x: -x[0])
             for sim, oh, axes in scored[:topk]:
@@ -741,7 +785,8 @@ def build_chunk_edges_for_batch(
                 if not nc2:
                     continue
                 sim = _token_jaccard(nc1, nc2)
-                if sim >= sim_min:
+                pair_min = _adaptive_sim_threshold("auto", nc1, nc2)
+                if sim >= pair_min:
                     inner.append((sim, nh2, _shared_axes_label(na1, na2)))
             inner.sort(key=lambda x: -x[0])
             for sim, nh2, axes in inner[:topk]:
@@ -1015,6 +1060,106 @@ def _migrate_chunk_edges_dedup(db_path: str) -> int:
         return 0
     finally:
         conn.close()
+
+
+def backfill_chunk_edges(
+    memory_mgr: Any,
+    log_fn: Optional[Callable[[str], None]] = None,
+    max_pdfs: int = 200,
+) -> None:
+    """부팅 1회: 최근 lpdf 청크를 adaptive threshold로 edge 재계산."""
+    progress_key = "pdf_edges_backfill_progress_pct"
+    if (memory_mgr.get_system_kv("pdf_chunk_edges_backfill_done", "") or "") == "1":
+        return
+    db_path = memory_mgr.db_path
+    ensure_pdf_graph_tables(db_path)
+    env = os.environ
+
+    def _log(msg: str) -> None:
+        if log_fn:
+            try:
+                log_fn(msg)
+            except Exception:
+                pass
+
+    try:
+        limit = max(2, int(max_pdfs))
+        conn = sqlite3.connect(db_path, timeout=15)
+        rows = conn.execute(
+            """SELECT substr(embedding_hash, 6) AS h, content, COALESCE(axis_label,'') AS axis
+               FROM quantum_vector_docs
+               WHERE embedding_hash LIKE 'lpdf:%' AND length(content) > 80
+               ORDER BY id DESC LIMIT ?""",
+            (limit,),
+        ).fetchall()
+        conn.close()
+    except Exception as e:
+        memory_mgr.set_system_kv(progress_key, "-1")
+        _log(f"[PDF 백필] 로드 실패: {e}")
+        raise
+
+    if len(rows) < 2:
+        memory_mgr.set_system_kv("pdf_chunk_edges_backfill_done", "1")
+        memory_mgr.set_system_kv(progress_key, "100")
+        return
+
+    chunks: List[Dict[str, str]] = []
+    for h, content, axis in rows:
+        body_h = h if len(h) == 64 else chunk_content_hash(content)
+        chunks.append({"hash": body_h, "text": content or "", "axis": axis or ""})
+
+    total = len(chunks)
+    done = 0
+    try:
+        conn = sqlite3.connect(db_path, timeout=20)
+        for i, a in enumerate(chunks):
+            thr = adaptive_similarity_threshold(a["text"], env)
+            na = a["axis"]
+            for b in chunks[i + 1 :]:
+                sim = _token_jaccard(a["text"], b["text"])
+                if sim >= thr:
+                    _upsert_edge(
+                        conn,
+                        a["hash"],
+                        b["hash"],
+                        sim,
+                        _shared_axes_label(na, b["axis"]),
+                    )
+            done += 1
+            if done % 20 == 0 or done == total:
+                memory_mgr.set_system_kv(progress_key, str(int(done / total * 100)))
+            if done % 10 == 0:
+                conn.commit()
+        conn.commit()
+        conn.close()
+        memory_mgr.set_system_kv("pdf_chunk_edges_backfill_done", "1")
+        memory_mgr.set_system_kv(progress_key, "100")
+        n = count_chunk_edges(db_path)
+        _log(f"[PDF 백필] 완료 — chunk_edges {n}행 (max_pdfs={max_pdfs})")
+    except MemoryError:
+        half = max(10, max_pdfs // 2)
+        memory_mgr.set_system_kv("pdf_chunk_edges_backfill_done", "0")
+        _log(f"[PDF 백필] OOM — max_pdfs {max_pdfs}→{half}")
+        backfill_chunk_edges(memory_mgr, log_fn, max_pdfs=half)
+    except Exception as e:
+        memory_mgr.set_system_kv(progress_key, "-1")
+        _log(f"[PDF 백필] 오류: {e}")
+        raise
+
+
+def run_chunk_edges_korean_backfill(
+    memory_mgr: Any,
+    log_fn: Optional[Callable[[str], None]] = None,
+    max_chunks: int = 200,
+) -> None:
+    """Legacy alias → backfill_chunk_edges."""
+    try:
+        max_pdfs = int(
+            os.getenv("HWIDO_PDF_EDGES_BACKFILL_MAX", str(max_chunks)) or max_chunks
+        )
+    except (TypeError, ValueError):
+        max_pdfs = max_chunks
+    backfill_chunk_edges(memory_mgr, log_fn, max_pdfs=max_pdfs)
 
 
 def count_chunk_edges(db_path: str) -> int:

@@ -370,6 +370,13 @@ class HwidoOSController(QObject):
             self.kernel.memory_manager._hwido_kernel_ref = self.kernel
         except Exception:
             pass
+        self.db_maint = None
+        try:
+            from hwido_db_maintenance import SQLiteMaintenanceCoordinator
+
+            self.db_maint = SQLiteMaintenanceCoordinator(self.kernel.memory_manager)
+        except Exception as e:
+            logger.debug(f"[OS] DB 유지보수 코디네이터: {e}")
         self.autonomy = AutonomyCoordinator()
         self.kernel.attach_autonomy(self.autonomy)
         # 휘도 주권 자아: 영속 정체성·심박을 부팅 즉시 깨우고 도구(Brain)를 손에 쥔다.
@@ -418,6 +425,10 @@ class HwidoOSController(QObject):
         self.briefing_timer = QTimer()
         self.briefing_timer.timeout.connect(self._tick_briefing_scheduler)
         self.briefing_timer.start(60000)
+
+        self.db_maintenance_timer = QTimer()
+        self.db_maintenance_timer.timeout.connect(self._tick_db_maintenance)
+        self.db_maintenance_timer.start(60 * 60 * 1000)
 
         self._pending_restart_reasons: List[str] = []
         self._restart_coalesce_timer = QTimer()
@@ -613,6 +624,46 @@ class HwidoOSController(QObject):
                 self.hud.append_learning_log("· 06:30 자동 아침 브리핑")
         except Exception as e:
             logger.debug(f"[Briefing] scheduler: {e}")
+
+    def _tick_db_maintenance(self) -> None:
+        if self._thinking:
+            return
+        last_input = getattr(self, "_last_user_input_ts", 0.0)
+        if last_input > 0 and (time.time() - last_input) < 8.0:
+            return
+        if self.db_maint is None:
+            return
+        try:
+            from hwido_db_maintenance import (
+                _analyze_interval_d,
+                _checkpoint_interval_h,
+                _vacuum_interval_h,
+            )
+
+            results = self.db_maint.run_scheduled(
+                _checkpoint_interval_h(),
+                _vacuum_interval_h(),
+                _analyze_interval_d(),
+            )
+            for op, stats in (results or {}).items():
+                if stats.get("ok"):
+                    self.hud.append_learning_log(f"[DB 유지] {op} — {stats}")
+        except Exception as e:
+            logger.debug(f"[DB 유지] tick: {e}")
+
+    def handle_db_command(self) -> str:
+        if self.db_maint is None:
+            return "[DB] coordinator not initialized"
+        s = self.db_maint.get_maintenance_stats()
+        lc = s.get("last_checkpoint") or {}
+        lv = s.get("last_vacuum") or {}
+        la = s.get("last_analyze") or {}
+        return (
+            f"[DB] size={s['db_size_mb']}MB  WAL={s['wal_size_mb']}MB\n"
+            f"  checkpoint: {lc.get('reduced_mb', '-')}MB 감소\n"
+            f"  vacuum:     {lv.get('reduced_mb', '-')}MB 감소\n"
+            f"  analyze:    {la.get('elapsed_ms', '-')}ms"
+        )
 
     def _run_morning_briefing(self, force: bool = False) -> str:
         try:
@@ -844,8 +895,55 @@ class HwidoOSController(QObject):
             mm = self.kernel.memory_manager
             ensure_pdf_graph_tables(mm.db_path)
             _migrate_chunk_edges_dedup(mm.db_path)
+            pct = mm.get_system_kv("pdf_edges_backfill_progress_pct", "")
+            if pct and pct != "100":
+                self.hud.append_learning_log(f"[PDF 백필] 진행률 {pct}%")
+            if os.getenv("HWIDO_PDF_EDGES_BACKFILL_ON_BOOT", "1").strip().lower() not in (
+                "0",
+                "false",
+                "off",
+                "no",
+            ):
+                if mm.get_system_kv("pdf_chunk_edges_backfill_done", "") != "1":
+
+                    def _backfill_log(msg: str) -> None:
+                        try:
+                            self.hud.append_learning_log(msg)
+                        except Exception:
+                            pass
+
+                    from hwido_pdf_knowledge_router import backfill_chunk_edges
+
+                    try:
+                        max_pdfs = int(os.getenv("HWIDO_PDF_EDGES_BACKFILL_MAX", "200") or 200)
+                    except (TypeError, ValueError):
+                        max_pdfs = 200
+
+                    threading.Thread(
+                        target=backfill_chunk_edges,
+                        args=(mm, _backfill_log, max_pdfs),
+                        daemon=True,
+                        name="HwidoPdfEdgeBackfill",
+                    ).start()
         except Exception as e:
             logger.debug(f"[OS] PDF graph migrate: {e}")
+        def _boot_db_checkpoint() -> None:
+            time.sleep(30)
+            try:
+                from hwido_db_maintenance import SQLiteMaintenanceCoordinator
+
+                coord = self.db_maint or SQLiteMaintenanceCoordinator(
+                    self.kernel.memory_manager
+                )
+                r = coord.checkpoint_wal(force=True)
+                if r.get("ok"):
+                    self.hud.append_learning_log(
+                        f"[DB 유지] 부팅 체크포인트 — WAL {r.get('wal_size_after_kb')}KB"
+                    )
+            except Exception as ex:
+                logger.debug(f"[OS] boot checkpoint: {ex}")
+
+        threading.Thread(target=_boot_db_checkpoint, daemon=True, name="HwidoBootDbCp").start()
         try:
             from hwido_persona import continuity_boot_hud_line
 
@@ -894,6 +992,8 @@ class HwidoOSController(QObject):
         
         stripped = text.strip()
         low_stripped = stripped.lower()
+        if self.db_maint is not None:
+            self.db_maint.notify_user_input()
 
         _hypothetical_turn = False
         try:
@@ -1009,6 +1109,29 @@ class HwidoOSController(QObject):
                 msg = f"마스터, 각인 중 잠깐의 간섭이 있었어요 ({type(e).__name__}). 나는 여기 있어요."
             self.hud.append_chat(f"[HWIDO] {msg}", is_user=False)
             return
+
+        if low_stripped.startswith("!db"):
+            self.hud.append_chat(f"[마스터] {text}", is_user=True)
+            try:
+                force = (
+                    "강제" in stripped
+                    or "force" in low_stripped
+                    or "압축" in stripped
+                    or "compact" in low_stripped
+                )
+                if force and self.db_maint is not None:
+                    self.hud.append_learning_log("· !DB 강제 — checkpoint + VACUUM")
+                    self.db_maint.force_compact(
+                        hud_cb=lambda m: self.hud.append_learning_log(m)
+                    )
+                msg = self.handle_db_command()
+                if force:
+                    msg += "\n(강제 checkpoint+vacuum 실행됨)"
+            except Exception as e:
+                msg = f"DB 명령 오류 ({type(e).__name__})"
+            self.hud.append_chat(f"[HWIDO]\n{msg}", is_user=False)
+            return
+
 
         if stripped == "!설치자동" or low_stripped == "!설치자동":
             self.hud.append_chat(f"[마스터] {text}", is_user=True)
@@ -1622,6 +1745,7 @@ class HwidoOSController(QObject):
             self.task_queue_timer.stop()
             self.worker_watchdog_timer.stop()
             self.briefing_timer.stop()
+            self.db_maintenance_timer.stop()
             self._restart_coalesce_timer.stop()
         except Exception:
             pass
