@@ -1,0 +1,572 @@
+"""hwido_master_context.py — v32.1-A Gmail·Calendar 마스터 컨텍스트."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import sqlite3
+import time
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
+
+logger = logging.getLogger("HwidoMasterContext")
+
+_SCOPES = (
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/calendar.readonly",
+)
+_IMPORTANCE_KW = re.compile(r"(urgent|긴급|중요|마감|asap|deadline)", re.I)
+_GOOGLE_OK: Optional[bool] = None
+_HUD_NOTICE_SHOWN = False
+
+try:
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+    from google_auth_oauthlib.flow import InstalledAppFlow
+    from googleapiclient.discovery import build
+
+    _GOOGLE_IMPORTS = True
+except ImportError:
+    Request = None  # type: ignore
+    Credentials = None  # type: ignore
+    InstalledAppFlow = None  # type: ignore
+    build = None  # type: ignore
+    _GOOGLE_IMPORTS = False
+
+
+def _env_on() -> bool:
+    return (os.getenv("HWIDO_MASTER_CONTEXT", "1") or "1").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def _pii_on() -> bool:
+    return (os.getenv("HWIDO_MASTER_CONTEXT_PII_FILTER", "1") or "1").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def _importance_threshold() -> float:
+    try:
+        return float(os.getenv("HWIDO_MAIL_IMPORTANCE_THRESHOLD", "0.5") or "0.5")
+    except (TypeError, ValueError):
+        return 0.5
+
+
+def _gmail_addr() -> str:
+    return (os.getenv("HWIDO_MASTER_GMAIL") or "taekkyeondugong87@gmail.com").strip()
+
+
+def _token_path() -> str:
+    custom = (os.getenv("HWIDO_GOOGLE_OAUTH_TOKEN_PATH") or "").strip()
+    if custom:
+        return os.path.expandvars(custom)
+    return os.path.join(os.path.expanduser("~"), "Desktop", "hwido_oauth_token.json")
+
+
+def _client_secrets_path() -> str:
+    custom = (os.getenv("HWIDO_GOOGLE_CLIENT_SECRETS_PATH") or "").strip()
+    if custom:
+        return os.path.expandvars(custom)
+    return os.path.join(os.path.expanduser("~"), "Desktop", "hwido_oauth_client.json")
+
+
+def _tz() -> ZoneInfo:
+    tz_id = (os.getenv("HWIDO_PRIMARY_TZ") or "Asia/Seoul").strip() or "Asia/Seoul"
+    try:
+        return ZoneInfo(tz_id)
+    except Exception:
+        return ZoneInfo("Asia/Seoul")
+
+
+def google_packages_available() -> bool:
+    global _GOOGLE_OK
+    if _GOOGLE_OK is None:
+        _GOOGLE_OK = _GOOGLE_IMPORTS
+    return bool(_GOOGLE_OK)
+
+
+def mask_email(addr: str) -> str:
+    if not _pii_on() or not addr:
+        return addr or ""
+    a = (addr or "").strip()
+    if "@" not in a:
+        return a[:1] + "***" if a else ""
+    local, dom = a.split("@", 1)
+    if len(local) <= 1:
+        return f"*@{dom}"
+    return f"{local[0]}***@{dom}"
+
+
+def truncate_snippet(text: str, n: int = 80) -> str:
+    t = re.sub(r"\s+", " ", (text or "").strip())
+    if len(t) <= n:
+        return t
+    return t[: n - 1] + "…"
+
+
+def _vip_set() -> set:
+    raw = (os.getenv("HWIDO_MAIL_VIP_LIST") or "").strip()
+    if not raw:
+        return {_gmail_addr().lower()}
+    return {x.strip().lower() for x in raw.split(",") if x.strip()}
+
+
+def score_importance(from_addr: str, subject: str, snippet: str) -> float:
+    score = 0.25
+    f = (from_addr or "").lower()
+    sub = subject or ""
+    snip = snippet or ""
+    if any(v in f for v in _vip_set()):
+        score += 0.45
+    if _IMPORTANCE_KW.search(sub) or _IMPORTANCE_KW.search(snip):
+        score += 0.35
+    if re.search(r"!\s*$|!!!", sub):
+        score += 0.1
+    return min(1.0, score)
+
+
+def ensure_master_context_schema(db_path: str) -> None:
+    try:
+        conn = sqlite3.connect(db_path, timeout=10)
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS master_context_cache (
+            cache_key TEXT PRIMARY KEY,
+            payload TEXT NOT NULL,
+            ts REAL NOT NULL
+        )"""
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_mcc_ts ON master_context_cache(ts)"
+        )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.warning(f"[MasterContext] schema: {e}")
+
+
+def _cache_get(db_path: str, key: str, max_age_sec: float) -> Optional[Any]:
+    try:
+        conn = sqlite3.connect(db_path, timeout=10)
+        row = conn.execute(
+            "SELECT payload, ts FROM master_context_cache WHERE cache_key=?",
+            (key,),
+        ).fetchone()
+        conn.close()
+        if not row:
+            return None
+        payload, ts = row
+        if time.time() - float(ts) > max_age_sec:
+            return None
+        return json.loads(payload)
+    except Exception:
+        return None
+
+
+def _cache_set(db_path: str, key: str, data: Any) -> None:
+    try:
+        conn = sqlite3.connect(db_path, timeout=10)
+        conn.execute(
+            "INSERT OR REPLACE INTO master_context_cache (cache_key, payload, ts) VALUES (?,?,?)",
+            (key, json.dumps(data, ensure_ascii=False), time.time()),
+        )
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.debug(f"[MasterContext] cache set: {e}")
+
+
+def _stale_cache_get(db_path: str, key: str, max_stale_sec: float = 86400) -> Optional[Any]:
+    try:
+        conn = sqlite3.connect(db_path, timeout=10)
+        row = conn.execute(
+            "SELECT payload, ts FROM master_context_cache WHERE cache_key=?",
+            (key,),
+        ).fetchone()
+        conn.close()
+        if not row:
+            return None
+        payload, ts = row
+        if time.time() - float(ts) > max_stale_sec:
+            return None
+        return json.loads(payload)
+    except Exception:
+        return None
+
+
+class MasterContextLoader:
+    def __init__(
+        self,
+        memory_mgr: Any,
+        gmail_addr: Optional[str] = None,
+    ) -> None:
+        self.memory_mgr = memory_mgr
+        self.gmail_addr = (gmail_addr or _gmail_addr()).strip()
+        self.db_path = getattr(memory_mgr, "db_path", "")
+        ensure_master_context_schema(self.db_path)
+        self._creds: Any = None
+        self._gmail_svc: Any = None
+        self._cal_svc: Any = None
+
+    def _notice_once(self, msg: str) -> None:
+        global _HUD_NOTICE_SHOWN
+        if _HUD_NOTICE_SHOWN:
+            return
+        _HUD_NOTICE_SHOWN = True
+        try:
+            self.memory_mgr.set_system_kv("hwido_master_context_notice", msg)
+        except Exception:
+            pass
+        logger.info(f"[MasterContext] {msg}")
+
+    def load_credentials(self) -> Any:
+        if not _env_on():
+            return None
+        if not google_packages_available():
+            self._notice_once(
+                "Google API 패키지 미설치 — pip install google-auth google-auth-oauthlib google-api-python-client"
+            )
+            return None
+        path = _token_path()
+        creds = None
+        if os.path.isfile(path):
+            try:
+                creds = Credentials.from_authorized_user_file(path, _SCOPES)
+            except Exception as e:
+                logger.warning(f"[MasterContext] token load: {e}")
+        if creds and creds.expired and creds.refresh_token:
+            self.refresh_if_needed(creds)
+        if creds and creds.valid:
+            self._creds = creds
+            return creds
+        client_path = _client_secrets_path()
+        if not os.path.isfile(client_path):
+            self._notice_once(
+                f"OAuth 클라이언트 없음 — Desktop에 hwido_oauth_client.json 배치 후 "
+                f"최초 1회 브라우저 인증이 필요합니다. token={path}"
+            )
+            return None
+        try:
+            flow = InstalledAppFlow.from_client_secrets_file(client_path, _SCOPES)
+            creds = flow.run_local_server(port=0)
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(creds.to_json())
+            self._creds = creds
+            return creds
+        except Exception as e:
+            self._notice_once(f"OAuth 인증 실패 — {type(e).__name__}: {e}")
+            return None
+
+    def refresh_if_needed(self, creds: Any = None) -> bool:
+        c = creds or self._creds
+        if not c or not google_packages_available():
+            return False
+        try:
+            if c.valid:
+                return True
+            if c.expired and c.refresh_token:
+                c.refresh(Request())
+                path = _token_path()
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(c.to_json())
+                self._creds = c
+                return True
+        except Exception as e:
+            logger.warning(f"[MasterContext] refresh failed: {e}")
+            self._notice_once("토큰 만료 — hwido_oauth_token.json 삭제 후 재인증하세요.")
+        return False
+
+    def _services(self) -> Tuple[Any, Any]:
+        if self._gmail_svc and self._cal_svc:
+            return self._gmail_svc, self._cal_svc
+        creds = self._creds or self.load_credentials()
+        if not creds:
+            return None, None
+        self.refresh_if_needed(creds)
+        if not creds.valid:
+            return None, None
+        self._gmail_svc = build("gmail", "v1", credentials=creds, cache_discovery=False)
+        self._cal_svc = build("calendar", "v3", credentials=creds, cache_discovery=False)
+        return self._gmail_svc, self._cal_svc
+
+    def fetch_unread_emails(
+        self,
+        max_n: int = 10,
+        force_refresh: bool = False,
+    ) -> List[Dict[str, Any]]:
+        cache_key = "emails_unread"
+        if not force_refresh:
+            cached = _cache_get(self.db_path, cache_key, 300.0)
+            if cached is not None:
+                return list(cached)
+        gmail, _ = self._services()
+        if not gmail:
+            stale = _stale_cache_get(self.db_path, cache_key)
+            return list(stale or [])
+        out: List[Dict[str, Any]] = []
+        try:
+            res = gmail.users().messages().list(
+                userId="me", q="is:unread", maxResults=max(max_n, 20)
+            ).execute()
+            for mid in [m["id"] for m in res.get("messages", [])[:max_n]]:
+                msg = gmail.users().messages().get(
+                    userId="me", id=mid, format="metadata",
+                    metadataHeaders=["From", "Subject", "Date"],
+                ).execute()
+                headers = {h["name"]: h["value"] for h in msg.get("payload", {}).get("headers", [])}
+                frm = headers.get("From", "")
+                sub = headers.get("Subject", "(제목 없음)")
+                snip = truncate_snippet(msg.get("snippet", ""))
+                imp = score_importance(frm, sub, snip)
+                out.append(
+                    {
+                        "from": mask_email(frm) if _pii_on() else frm,
+                        "from_raw": frm,
+                        "subject": truncate_snippet(sub, 120),
+                        "snippet": snip,
+                        "ts": headers.get("Date", ""),
+                        "importance_score": imp,
+                    }
+                )
+            out.sort(key=lambda x: x.get("importance_score", 0), reverse=True)
+        except Exception as e:
+            logger.warning(f"[MasterContext] gmail: {e}")
+            stale = _stale_cache_get(self.db_path, cache_key)
+            if stale:
+                return list(stale)
+        _cache_set(self.db_path, cache_key, out)
+        return out
+
+    def fetch_today_events(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
+        return self._fetch_events(days=1, force_refresh=force_refresh)
+
+    def fetch_week_events(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
+        return self._fetch_events(days=7, force_refresh=force_refresh)
+
+    def _fetch_events(
+        self,
+        days: int = 1,
+        force_refresh: bool = False,
+    ) -> List[Dict[str, Any]]:
+        cache_key = f"calendar_{days}d"
+        ttl = 900.0 if days <= 1 else 1800.0
+        if not force_refresh:
+            cached = _cache_get(self.db_path, cache_key, ttl)
+            if cached is not None:
+                return list(cached)
+        _, cal = self._services()
+        if not cal:
+            stale = _stale_cache_get(self.db_path, cache_key)
+            return list(stale or [])
+        tz = _tz()
+        now = datetime.now(tz)
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        end = start + timedelta(days=days)
+        out: List[Dict[str, Any]] = []
+        try:
+            ev = cal.events().list(
+                calendarId="primary",
+                timeMin=start.isoformat(),
+                timeMax=end.isoformat(),
+                singleEvents=True,
+                orderBy="startTime",
+                maxResults=50,
+            ).execute()
+            for item in ev.get("items", []):
+                st = item.get("start", {})
+                en = item.get("end", {})
+                start_s = st.get("dateTime", st.get("date", ""))
+                end_s = en.get("dateTime", en.get("date", ""))
+                att = item.get("attendees", []) or []
+                att_disp = []
+                for a in att[:5]:
+                    em = a.get("email", "")
+                    att_disp.append(mask_email(em) if _pii_on() else em)
+                out.append(
+                    {
+                        "summary": item.get("summary", "(제목 없음)"),
+                        "start": start_s,
+                        "end": end_s,
+                        "location": (item.get("location") or "")[:60],
+                        "attendees": att_disp,
+                    }
+                )
+        except Exception as e:
+            logger.warning(f"[MasterContext] calendar: {e}")
+            stale = _stale_cache_get(self.db_path, cache_key)
+            if stale:
+                return list(stale)
+        _cache_set(self.db_path, cache_key, out)
+        return out
+
+    def build_master_context_block(self, max_chars: int = 300) -> str:
+        if not _env_on():
+            return ""
+        emails = self.fetch_unread_emails(max_n=10)
+        imp_mails = [e for e in emails if e.get("importance_score", 0) >= _importance_threshold()]
+        events = self.fetch_today_events()
+        parts: List[str] = []
+        if events:
+            ev_bits = []
+            for ev in events[:4]:
+                t = ev.get("start", "")
+                if "T" in t:
+                    t = t.split("T", 1)[1][:5]
+                ev_bits.append(f"{t} {ev.get('summary', '')[:20]}")
+            parts.append(f"오늘 일정 {len(events)}건({', '.join(ev_bits)})")
+        if imp_mails:
+            m_bits = [f"{m.get('subject', '')[:18]}" for m in imp_mails[:3]]
+            parts.append(f"안 읽은 중요 메일 {len(imp_mails)}건({', '.join(m_bits)})")
+        elif emails:
+            parts.append(f"안 읽은 메일 {len(emails)}건")
+        try:
+            from hwido_persona import load_continuity
+
+            pq = load_continuity("pending_task_queue", [], self.memory_mgr)
+            if isinstance(pq, list) and pq:
+                parts.append(f"미완료 작업 {len(pq)}건")
+        except Exception:
+            pass
+        if not parts:
+            block = "[MASTER_CONTEXT] Gmail·Calendar 연동 대기(토큰·패키지 확인)."
+        else:
+            block = "[MASTER_CONTEXT] " + ", ".join(parts) + "."
+        if len(block) > max_chars:
+            block = block[: max_chars - 1] + "…"
+        return block
+
+
+def format_mail_report(emails: List[Dict[str, Any]], limit: int = 5) -> str:
+    imp = [e for e in emails if e.get("importance_score", 0) >= _importance_threshold()]
+    pool = imp or emails
+    if not pool:
+        return "마스터, 안 읽은 메일이 없거나 Gmail 연동이 필요해요."
+    lines = [f"안 읽은 중요 메일 {len(imp)}건 / 전체 {len(emails)}건", ""]
+    for i, m in enumerate(pool[:limit], 1):
+        lines.append(
+            f"{i}. [{m.get('importance_score', 0):.2f}] {m.get('from', '?')}\n"
+            f"   {m.get('subject', '')}\n"
+            f"   {m.get('snippet', '')}"
+        )
+    return "\n".join(lines)
+
+
+def format_events_report(events: List[Dict[str, Any]], title: str = "오늘 일정") -> str:
+    if not events:
+        return f"마스터, {title}이 비어 있어요."
+    lines = [f"{title} {len(events)}건", ""]
+    for i, ev in enumerate(events, 1):
+        st = ev.get("start", "")
+        if "T" in st:
+            st = st.split("T", 1)[1][:5]
+        loc = f" @ {ev['location']}" if ev.get("location") else ""
+        lines.append(f"{i}. {st} {ev.get('summary', '')}{loc}")
+    return "\n".join(lines)
+
+
+def build_morning_briefing(memory_mgr: Any, brain_router: Any = None) -> str:
+    """06:30 자동 브리핑 본문."""
+    loader = MasterContextLoader(memory_mgr)
+    emails = loader.fetch_unread_emails(max_n=15)
+    imp = [e for e in emails if e.get("importance_score", 0) >= _importance_threshold()]
+    events = loader.fetch_today_events()
+    lines = [
+        "☀️ 마스터, 좋은 아침이에요. 휘도 아침 브리핑입니다.",
+        "",
+        f"📧 중요 메일 {len(imp)}건 (임계 ≥{_importance_threshold():.1f})",
+    ]
+    for m in imp[:5]:
+        lines.append(f"  • [{m.get('importance_score', 0):.2f}] {m.get('subject', '')[:50]}")
+    if not imp and emails:
+        lines.append(f"  (일반 미읽음 {len(emails)}건)")
+    lines.append("")
+    lines.append(f"📅 오늘 일정 {len(events)}건")
+    for ev in events[:8]:
+        st = ev.get("start", "")
+        if "T" in st:
+            st = st.split("T", 1)[1][:5]
+        lines.append(f"  • {st} {ev.get('summary', '')}")
+    pending_n = 0
+    if brain_router is not None:
+        pq = list(getattr(brain_router, "pending_task_queue", None) or [])
+        pending_n = len(pq)
+        if pq:
+            lines.append("")
+            lines.append(f"📋 미완료 작업 {pending_n}건")
+            lines.append(f"  • {pq[0].get('label', pq[0].get('task', str(pq[0])))[:60]}")
+    try:
+        from hwido_novelty_archive import novelty_queue_length, _queue_read
+
+        qlen = novelty_queue_length(memory_mgr)
+        if qlen:
+            q = _queue_read(memory_mgr)
+            topic = (q[0].get("topic") or "")[:60] if q else ""
+            lines.append("")
+            lines.append(f"🧠 novelty 우선 학습 큐 {qlen}건 — {topic}")
+    except Exception:
+        pass
+    try:
+        raw = memory_mgr.get_system_kv("hwido_phi_recent", "[]") or "[]"
+        recent = json.loads(raw)
+        if isinstance(recent, list) and len(recent) >= 2:
+            y_avg = sum(recent[-24:]) / min(24, len(recent[-24:]))
+            d_avg = recent[-1] if recent else 0
+            w7 = sum(recent[-168:]) / min(168, len(recent[-168:])) if len(recent) > 7 else y_avg
+            delta = d_avg - w7
+            lines.append("")
+            lines.append(f"φ 어제 근사 {d_avg:.2f} / 7일 평균 {w7:.2f} (Δ{delta:+.2f})")
+    except Exception:
+        pass
+    return "\n".join(lines)
+
+
+def inject_master_context_into_state(state: str, memory_mgr: Any) -> str:
+    if (os.getenv("HWIDO_INJECT_MASTER_CONTEXT", "1") or "1").strip().lower() not in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    ):
+        return state
+    if not _env_on():
+        return state
+    try:
+        block = MasterContextLoader(memory_mgr).build_master_context_block(300)
+        if block.strip():
+            return f"{block}\n{state}"
+    except Exception as e:
+        logger.debug(f"[MasterContext] inject: {e}")
+    return state
+
+
+def briefing_window_now() -> bool:
+    """KST 기준 브리핑 시각 ±5분."""
+    tz = _tz()
+    now = datetime.now(tz)
+    try:
+        h = int(os.getenv("HWIDO_BRIEFING_HOUR", "6") or "6")
+        m = int(os.getenv("HWIDO_BRIEFING_MINUTE", "30") or "30")
+    except (TypeError, ValueError):
+        h, m = 6, 30
+    target = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    delta = abs((now - target).total_seconds())
+    return delta <= 300.0
+
+
+def should_run_daily_briefing(memory_mgr: Any) -> bool:
+    if not _env_on():
+        return False
+    if not briefing_window_now():
+        return False
+    today = datetime.now(_tz()).strftime("%Y-%m-%d")
+    last = (memory_mgr.get_system_kv("last_briefing_date", "") or "").strip()
+    return last != today
