@@ -163,6 +163,18 @@ class APIReconnector:
             except Exception:
                 pass
         
+        # Cerebras (초고속)
+        if router.cerebras_api_key:
+            try:
+                test_response = asyncio.run(
+                    router._try_cerebras("테스트", "", "")
+                )
+                if test_response:
+                    router.active_engine = "Cerebras"
+                    return True
+            except Exception:
+                pass
+
         # Groq 테스트
         if router.groq_api_key:
             try:
@@ -175,6 +187,30 @@ class APIReconnector:
             except Exception:
                 pass
         
+        # Mistral
+        if router.mistral_api_key:
+            try:
+                test_response = asyncio.run(
+                    router._try_mistral("테스트", "", "")
+                )
+                if test_response:
+                    router.active_engine = "Mistral"
+                    return True
+            except Exception:
+                pass
+
+        # Cohere
+        if router.cohere_api_key:
+            try:
+                test_response = asyncio.run(
+                    router._try_cohere("테스트", "", "")
+                )
+                if test_response:
+                    router.active_engine = "Cohere"
+                    return True
+            except Exception:
+                pass
+
         # OpenRouter 테스트
         if router.openrouter_api_key:
             try:

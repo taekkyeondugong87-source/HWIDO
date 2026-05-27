@@ -1,0 +1,27 @@
+{
+  "generated_at": "2026-05-22T11:49:34.435109+00:00",
+  "passed": 4,
+  "total": 4,
+  "checks": [
+    {
+      "name": "대화학습 활성",
+      "ok": true
+    },
+    {
+      "name": "대화 회수",
+      "ok": true,
+      "count": 1
+    },
+    {
+      "name": "대화 컨텍스트 블록",
+      "ok": true
+    },
+    {
+      "name": "PDF 상태 일관",
+      "ok": true,
+      "active": 19,
+      "db_chunks": 3575,
+      "line": "[PDF] C:\\Project HWIDO\\local_corpus\\pdf · 활성 19권 · 진행 51% · DB청크 3,575"
+    }
+  ]
+}

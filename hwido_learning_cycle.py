@@ -170,10 +170,24 @@ def run_periodic_memory_integration(memory_mgr: Any, iteration: int) -> Optional
         n = 6
     if n <= 0 or iteration % n != 0:
         return None
-    rows = memory_mgr.fetch_recent_vector_summaries(14)
+    try:
+        from hwido_learning_policy import holistic_self_formation_enabled
+
+        holistic = holistic_self_formation_enabled()
+    except ImportError:
+        holistic = False
+    if holistic:
+        rows = memory_mgr.fetch_diverse_vector_summaries(18)
+    else:
+        rows = memory_mgr.fetch_recent_vector_summaries(14)
     if len(rows) < 4:
         return None
-    blob = "[자동 통합 슬라이스 — 최근 저장 줄 묶음]\n" + "\n\n".join(rows)
+    label = (
+        "전 채널 통합(PDF·웹·뉴스·학술·번역·자기분석)"
+        if holistic
+        else "최근 저장 줄 묶음"
+    )
+    blob = f"[자동 통합 슬라이스 — {label}]\n" + "\n\n".join(rows)
     memory_mgr.add_vector_memory(
         blob[:1950],
         source=f"periodic_integration_i{iteration}",

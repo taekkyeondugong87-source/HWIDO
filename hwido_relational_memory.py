@@ -15,7 +15,7 @@ logger = logging.getLogger("HwidoRelational")
 
 
 def is_relational_memory_enabled() -> bool:
-    v = os.getenv("HWIDO_RELATIONAL_MEMORY", "0").strip().lower()
+    v = (os.getenv("HWIDO_RELATIONAL_MEMORY", "1") or "1").strip().lower()
     return v in ("1", "true", "yes", "on")
 
 
@@ -78,6 +78,38 @@ def record_if_relational(memory_mgr: Any, master_text: str) -> Optional[str]:
         conn.close()
         logger.info(f"[Relational] 관계 기억 저장: kind={kind} ({len(master_text or '')}자)")
         return kind
+
+
+def check_due_promises(memory_mgr: Any, days: int = 7) -> List[str]:
+    """약속(kind=promise) 기록 후 N일 경과 시 마스터에게 물을 문장."""
+    if not is_relational_memory_enabled():
+        return []
+    ensure_schema(memory_mgr)
+    try:
+        conn = sqlite3.connect(memory_mgr.db_path, timeout=8)
+        rows = conn.execute(
+            """SELECT content, ts FROM relational_memory
+               WHERE kind='promise' ORDER BY id DESC LIMIT 5"""
+        ).fetchall()
+        conn.close()
+    except Exception:
+        return []
+    if not rows:
+        return []
+    from datetime import timedelta
+
+    due: List[str] = []
+    cutoff = datetime.now() - timedelta(days=max(1, days))
+    for content, ts in rows:
+        try:
+            t = datetime.fromisoformat((ts or "").replace("Z", ""))
+        except ValueError:
+            continue
+        if t <= cutoff:
+            due.append(
+                f"마스터, 지난 약속 기억해요: «{(content or '')[:80]}» — 어떻게 되셨나요?"
+            )
+    return due[:2]
     except Exception as e:
         logger.debug(f"[Relational] 저장 실패: {e}")
         return None

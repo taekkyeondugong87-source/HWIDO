@@ -74,6 +74,9 @@ class _ToolStatusTracker:
             ("gemini", bool(getattr(router, "gemini_api_key", ""))),
             ("groq", bool(getattr(router, "groq_api_key", ""))),
             ("openrouter", bool(getattr(router, "openrouter_api_key", ""))),
+            ("cerebras", bool(getattr(router, "cerebras_api_key", ""))),
+            ("mistral", bool(getattr(router, "mistral_api_key", ""))),
+            ("cohere", bool(getattr(router, "cohere_api_key", ""))),
             ("local_llm", bool(local_brain and getattr(local_brain, "configured", False))),
             ("synthesizer", bool(synthesizer is not None)),
         )
@@ -303,6 +306,26 @@ class HwidoSovereignSelf:
         # 휘도 자기 식별·도구 상태를 system_state 머리에 강제 주입
         injected_state = f"{self.build_self_state_block()}\n{system_state}"
 
+        # v32.11: 멀티에이전트 sub-agent 라우팅 (opt-in, 기본 OFF).
+        # OFF 시 sub_router=None → 기존 monolithic 경로 100% 동일.
+        sub_router = None
+        try:
+            from hwido_subagent_router import (
+                SubAgentRouter,
+                is_subagent_routing_enabled,
+            )
+
+            if is_subagent_routing_enabled():
+                sub_router = SubAgentRouter(self.kernel, self.brain)
+                sub_router.begin_turn()
+                extra_blocks = sub_router.gather_research(user_input, intent="QUERY")
+                if extra_blocks:
+                    augmented = (context or "") + "\n\n" + "\n\n".join(extra_blocks)
+                    context = augmented[:60000]
+        except Exception as e:
+            logger.debug(f"[Self] sub-agent research skipped: {e}")
+            sub_router = None
+
         # 도구(Brain) 호출 전 엔진 상태 스냅샷
         pre_active = getattr(self.brain.router, "active_engine", "")
         pre_stats = self._copy_stats()
@@ -323,6 +346,22 @@ class HwidoSovereignSelf:
             return self._sovereign_fallback(
                 user_input, context, reason="외부 사고 보조 도구가 응답하지 않음"
             )
+
+        # v32.11: ReasoningAgent 최종 게이트 — 헌장 위반 자동 정정·재호출(예산 내).
+        # brain 내부의 HWIDO_CONSTITUTION_LOOP 와 중복되더라도 결정론적·재귀 없음.
+        if sub_router is not None and response:
+            try:
+                revised = await sub_router.validate_response(
+                    self.brain.router,
+                    user_input,
+                    response,
+                    context or "",
+                    injected_state,
+                )
+                if revised:
+                    response = revised
+            except Exception as e:
+                logger.debug(f"[Self] sub-agent reasoning skipped: {e}")
 
         return response or self._sovereign_fallback(
             user_input, context, reason="도구가 빈 응답을 돌려줌"

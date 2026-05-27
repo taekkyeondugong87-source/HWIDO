@@ -31,8 +31,10 @@ import sys
 import os
 import time
 import signal
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+_VENV312_PY = Path(ROOT) / ".venv312" / "Scripts" / "python.exe"
 _CHILD_ENV = "HWIDO_INNER_CHILD_PROCESS"
 _FORCE_STOP_FLAG = os.path.join(ROOT, "_hwido_force_stop.flag")
 
@@ -85,7 +87,7 @@ def _run_os_subprocess() -> tuple:
     env[_CHILD_ENV] = "1"
     kwargs: dict = {"cwd": ROOT, "env": env}
     started = time.time()
-    proc = subprocess.Popen([sys.executable, runner], **kwargs)
+    proc = subprocess.Popen([_child_python(), runner], **kwargs)
     try:
         code = int(proc.wait() or 0)
     except KeyboardInterrupt:
@@ -103,6 +105,40 @@ def _run_os_subprocess() -> tuple:
                 pass
         return (EXIT_SIGINT, time.time() - started)
     return (code, time.time() - started)
+
+
+def _use_py312_venv() -> bool:
+    return os.getenv("HWIDO_USE_PY312_VENV", "1").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def _reexec_if_venv312_preferred() -> None:
+    """.venv312 가 있으면 ST/Chroma 가능한 3.12 로 런처·자식 통일."""
+    if os.environ.get("HWIDO_LAUNCHER_VENV_OK") == "1":
+        return
+    if not _use_py312_venv() or not _VENV312_PY.is_file():
+        return
+    try:
+        if Path(sys.executable).resolve() == _VENV312_PY.resolve():
+            os.environ["HWIDO_LAUNCHER_VENV_OK"] = "1"
+            return
+    except OSError:
+        pass
+    env = os.environ.copy()
+    env["HWIDO_LAUNCHER_VENV_OK"] = "1"
+    env.setdefault("HWIDO_RUNTIME_PROFILE", "py312-fast")
+    print(f"[런처] Python 3.12 venv 전환: {_VENV312_PY}")
+    os.execve(str(_VENV312_PY), [str(_VENV312_PY)] + sys.argv, env)
+
+
+def _child_python() -> str:
+    if _use_py312_venv() and _VENV312_PY.is_file():
+        return str(_VENV312_PY)
+    return sys.executable
 
 
 def _configure_stdio_utf8():
@@ -173,8 +209,15 @@ def _interpret_exit(code: int, uptime: float) -> tuple:
 
 
 def main():
+    _reexec_if_venv312_preferred()
     _configure_stdio_utf8()
     print(BANNER)
+    if _VENV312_PY.is_file() and _use_py312_venv():
+        print(f"[런처] 코퍼스·임베딩 고속 모드: {_VENV312_PY.name} (py312-fast)")
+    elif sys.version_info >= (3, 14):
+        print(
+            "[런처] Python 3.14 — hashing 폴백. 고속·품질 학습: scripts\\setup_py312_venv.bat 후 재실행"
+        )
     auto_install(REQUIRED_PACKAGES)
     
     if not os.path.exists(".env"):

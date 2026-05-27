@@ -1,0 +1,73 @@
+{
+  "version": "v34.0",
+  "generated_at": "2026-05-21T05:25:13.929553+00:00",
+  "passed": 13,
+  "total": 13,
+  "checks": [
+    {
+      "item": "module hwido_local_brain_manager",
+      "ok": true,
+      "detail": "C:\\Project HWIDO\\hwido_local_brain_manager.py"
+    },
+    {
+      "item": "module hwido_brain_visualization",
+      "ok": true,
+      "detail": "C:\\Project HWIDO\\hwido_brain_visualization.py"
+    },
+    {
+      "item": "module hwido_local_embeddings",
+      "ok": true,
+      "detail": "C:\\Project HWIDO\\hwido_local_embeddings.py"
+    },
+    {
+      "item": "module hwido_reasoning_core",
+      "ok": true,
+      "detail": "C:\\Project HWIDO\\hwido_reasoning_core.py"
+    },
+    {
+      "item": "module hwido_metacognition",
+      "ok": true,
+      "detail": "C:\\Project HWIDO\\hwido_metacognition.py"
+    },
+    {
+      "item": "module hwido_curiosity_engine",
+      "ok": true,
+      "detail": "C:\\Project HWIDO\\hwido_curiosity_engine.py"
+    },
+    {
+      "item": "module hwido_brain_architecture",
+      "ok": true,
+      "detail": "C:\\Project HWIDO\\hwido_brain_architecture.py"
+    },
+    {
+      "item": "E-2 임베딩",
+      "ok": true,
+      "detail": "backend=sentence-transformers"
+    },
+    {
+      "item": "E-1 Ollama 바이너리",
+      "ok": true,
+      "detail": "serve_running=True"
+    },
+    {
+      "item": "E-1 ReasoningCore deep",
+      "ok": true,
+      "detail": "len=400"
+    },
+    {
+      "item": "B-1 시냅스",
+      "ok": true,
+      "detail": "시냅스 결합 없음"
+    },
+    {
+      "item": "B-2 메타인지 concise",
+      "ok": true,
+      "detail": "concise"
+    },
+    {
+      "item": "v34_progress.json",
+      "ok": true,
+      "detail": "C:\\Project HWIDO\\logs\\v34_progress.json"
+    }
+  ]
+}

@@ -485,9 +485,14 @@ def verify_code_dual(code: str, valid_window: int = 1) -> bool:
 
 
 def _legacy_verify(code: str) -> bool:
-    raw = (
-        os.getenv("HWIDO_TOTP_SECRET") or os.getenv("HWIDO_OTP_SECRET") or ""
-    ).strip().strip("\"'")
+    try:
+        from hwido_totp import get_totp_secret_secure
+
+        raw = (get_totp_secret_secure() or "").strip()
+    except Exception:
+        raw = (
+            os.getenv("HWIDO_TOTP_SECRET") or os.getenv("HWIDO_OTP_SECRET") or ""
+        ).strip().strip("\"'")
     if not raw:
         return False
     return verify_secret_constant_time(raw, code, int(time.time()), window=1)

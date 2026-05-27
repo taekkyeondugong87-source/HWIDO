@@ -1,0 +1,26 @@
+{
+  "cognitive_processor": {
+    "ok": true,
+    "ts": 1779343218.0,
+    "detail": "5-stage pipeline, 6-channel recall"
+  },
+  "brain_v35_cascade": {
+    "ok": true,
+    "ts": 1779343218.0,
+    "detail": "HwidoCore primary, auxiliary polish"
+  },
+  "neural_data_flow": {
+    "ok": true,
+    "ts": 1779343218.0
+  },
+  "dialogue_continuity": {
+    "ok": true,
+    "ts": 1779343218.0,
+    "detail": "UnifiedActionWorker forced recent turns"
+  },
+  "cognitive_sim_api0": {
+    "ok": true,
+    "chars": 368,
+    "ts": 1779343218.0
+  }
+}

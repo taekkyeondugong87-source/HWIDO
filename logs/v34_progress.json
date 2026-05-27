@@ -1,0 +1,14 @@
+{
+  "A-2_ollama": {
+    "ok": true,
+    "ts": 1779847367.8424745
+  },
+  "A-1_embedding": {
+    "ok": false,
+    "ts": 1779453296.6182063
+  },
+  "zero_lag_dispatch": {
+    "ok": true,
+    "ts": 1779773176.0798473
+  }
+}

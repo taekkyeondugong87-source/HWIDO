@@ -1,0 +1,112 @@
+{
+  "ok": true,
+  "pass": 21,
+  "fail": 0,
+  "checks": [
+    {
+      "item": "모듈 hwido_translation_engine",
+      "ok": true,
+      "detail": "C:\\Project HWIDO\\hwido_translation_engine.py"
+    },
+    {
+      "item": "모듈 hwido_korean_corpus_downloader",
+      "ok": true,
+      "detail": "C:\\Project HWIDO\\hwido_korean_corpus_downloader.py"
+    },
+    {
+      "item": "모듈 hwido_reasoning_core",
+      "ok": true,
+      "detail": "C:\\Project HWIDO\\hwido_reasoning_core.py"
+    },
+    {
+      "item": "모듈 hwido_response_policy",
+      "ok": true,
+      "detail": "C:\\Project HWIDO\\hwido_response_policy.py"
+    },
+    {
+      "item": "main 연동 !한국어자료",
+      "ok": true,
+      "detail": "포함"
+    },
+    {
+      "item": "main 연동 _schedule_translation_batch",
+      "ok": true,
+      "detail": "포함"
+    },
+    {
+      "item": "main 연동 HWIDO_TRANSLATION_ENGINE",
+      "ok": true,
+      "detail": "포함"
+    },
+    {
+      "item": "자율 번역 주기",
+      "ok": true,
+      "detail": "매 주기(3주기 제한 제거됨)"
+    },
+    {
+      "item": "한국어 우선 힌트",
+      "ok": true,
+      "detail": "generate_synthesis 주입"
+    },
+    {
+      "item": "전체 학습 번역 범위",
+      "ok": true,
+      "detail": "PDF·OA·RSS·기타 VDB"
+    },
+    {
+      "item": "RAG 한국어 우선",
+      "ok": true,
+      "detail": "brain translation|* ORDER 0"
+    },
+    {
+      "item": ".env HWIDO_TRANSLATION_ENGINE",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "item": ".env HWIDO_TRANSLATION_AUTO",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "item": ".env HWIDO_RESPONSE_KOREAN_FIRST",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "item": ".env HWIDO_LEARNING_LOCALIZE_KOREAN",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "item": ".env HWIDO_REASONING_CORE",
+      "ok": true,
+      "detail": "1"
+    },
+    {
+      "item": "번역 엔진·자동",
+      "ok": true,
+      "detail": "ON"
+    },
+    {
+      "item": "다언어학습+한국어화",
+      "ok": true,
+      "detail": "수집=전언어, 회수=translation|* 우선"
+    },
+    {
+      "item": "원문 요청 감지",
+      "ok": true,
+      "detail": "명시 요청 시 원문 허용"
+    },
+    {
+      "item": "DB",
+      "ok": true,
+      "detail": "번역대기~3건, translation|* 10건"
+    },
+    {
+      "item": "system 힌트",
+      "ok": true,
+      "detail": "\n[마스터·언어] 마스터는 한국인이다. 영어·일본어·중국어 등 **모든 언어의 정보를 학습**하되, 이해·기억·전달은 한국어로 번역·재서술한 형"
+    }
+  ]
+}

@@ -46,6 +46,12 @@ def persist_interaction(memory_manager, user_text: str, assistant_text: str, cha
         op = min(100.0, float(ego.get("optimization", 50.0)) + dop)
         memory_manager.save_ego_state(cu, re_, op)
         integrate_turn_after_response(memory_manager, u, a, ch)
+        try:
+            from hwido_dialogue_learning import internalize_turn_after_chat
+
+            internalize_turn_after_chat(memory_manager, u, a, ch)
+        except Exception:
+            pass
     except Exception as e:
         logger.debug(f"[ChatMemory] EGO/통합 후처리 실패: {e}")
     try:

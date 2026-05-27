@@ -1,0 +1,40 @@
+{
+  "version": "v33.0",
+  "ts": "2026-05-21T03:13:42.037441+00:00",
+  "ok": false,
+  "pass": 5,
+  "fail": 1,
+  "checks": [
+    {
+      "item": "E-1 임베딩",
+      "ok": false,
+      "detail": "backend=(none) enabled=True"
+    },
+    {
+      "item": "E-2 한국어",
+      "ok": true,
+      "detail": "translation|*=37 total=11168 (목표≥100은 24h 자율)"
+    },
+    {
+      "item": "P1 hwido_curiosity_engine",
+      "ok": true,
+      "detail": "C:\\Project HWIDO\\hwido_curiosity_engine.py"
+    },
+    {
+      "item": "P1 hwido_metacognition",
+      "ok": true,
+      "detail": "C:\\Project HWIDO\\hwido_metacognition.py"
+    },
+    {
+      "item": "P1 hwido_korean_synthesizer",
+      "ok": true,
+      "detail": "C:\\Project HWIDO\\hwido_korean_synthesizer.py"
+    },
+    {
+      "item": "자연어 pdf정리",
+      "ok": true,
+      "detail": "ok"
+    }
+  ],
+  "hud_summary": "v33: 임베딩·한국어가속·호기심·메타인지·자연어작업 지시 통합. 통과 5/6."
+}

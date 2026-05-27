@@ -614,7 +614,13 @@ def chunk_content_hash(text: str) -> str:
     return hashlib.sha256(norm.encode("utf-8")).hexdigest()
 
 
+_PDF_GRAPH_TABLES_READY: set[str] = set()
+
+
 def ensure_pdf_graph_tables(db_path: str) -> None:
+    """chunk_hashes / chunk_edges — 파일당 1회만 DDL (인제스트 루프 DB 부하 절감)."""
+    if db_path in _PDF_GRAPH_TABLES_READY:
+        return
     conn = sqlite3.connect(db_path, timeout=10)
     try:
         conn.execute(
@@ -645,12 +651,38 @@ def ensure_pdf_graph_tables(db_path: str) -> None:
             "CREATE INDEX IF NOT EXISTS idx_chunk_edges_b ON chunk_edges(chunk_b)"
         )
         conn.commit()
+        _PDF_GRAPH_TABLES_READY.add(db_path)
     finally:
         conn.close()
 
 
+def purge_chunk_hashes_for_path_key(
+    db_path: str, path_key: str, conn: Optional[sqlite3.Connection] = None
+) -> int:
+    """
+  local_pdf|{path_key}|* 청크 삭제 시 chunk_hashes 잔존하면 재인제스트가 전부 dup 스킵된다.
+    반환: 삭제된 hash 행 수.
+    """
+    pattern = f"local_pdf|{path_key}|%"
+    own = conn is None
+    if own:
+        conn = sqlite3.connect(db_path, timeout=10)
+    try:
+        cur = conn.execute("DELETE FROM chunk_hashes WHERE first_pdf LIKE ?", (pattern,))
+        if own:
+            conn.commit()
+        return int(cur.rowcount or 0)
+    finally:
+        if own and conn is not None:
+            conn.close()
+
+
 def check_chunk_duplicate(
-    db_path: str, text: str, source: str = "", axis: str = ""
+    db_path: str,
+    text: str,
+    source: str = "",
+    axis: str = "",
+    conn: Optional[sqlite3.Connection] = None,
 ) -> Tuple[bool, str]:
     """
     중복이면 (True, hash). 신규면 chunk_hashes에 등록 후 (False, hash).
@@ -659,7 +691,9 @@ def check_chunk_duplicate(
         return False, chunk_content_hash(text)
     h = chunk_content_hash(text)
     ensure_pdf_graph_tables(db_path)
-    conn = sqlite3.connect(db_path, timeout=10)
+    own = conn is None
+    if own:
+        conn = sqlite3.connect(db_path, timeout=10)
     try:
         row = conn.execute(
             "SELECT ref_count FROM chunk_hashes WHERE hash=?", (h,)
@@ -676,10 +710,12 @@ def check_chunk_duplicate(
             "INSERT INTO chunk_hashes (hash, first_pdf, axis, ref_count, created_ts) VALUES (?,?,?,1,?)",
             (h, pdf_tag, axis or "general", time.time()),
         )
-        conn.commit()
+        if own:
+            conn.commit()
         return False, h
     finally:
-        conn.close()
+        if own and conn is not None:
+            conn.close()
 
 
 def _token_jaccard(a: str, b: str) -> float:

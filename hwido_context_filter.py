@@ -30,6 +30,26 @@ _GREETING_TOKENS = (
 )
 
 # 과거 맥락을 명시적으로 호출하는 신호어 — 있으면 무조건 과거 주입 허용
+_CASUAL_PATTERNS = (
+    "날씨", "맑", "흐려", "비와", "비온", "비온다", "눈와", "눈온다",
+    "춥", "덥", "선선", "포근", "쌀쌀", "쾌청", "흐림", "맑음",
+    "햇살", "바람", "구름", "하늘", "노을", "달", "별",
+    "좋다", "좋네", "좋아", "좋아요", "기분", "기분좋", "행복", "신나", "재밌",
+    "예쁘", "이쁘", "멋지", "아름", "근사", "끝내", "최고",
+    "산책", "커피", "차한잔", "잠깐쉬", "잠깐쉬자", "오랜만",
+    "졸리", "배고프", "맛있", "맛있네",
+    "그래", "그래요", "그러게", "그치", "맞아", "맞네", "응응",
+    "잘자", "잘자요", "굿나잇", "다녀올게", "다녀와",
+)
+
+_CASUAL_NEGATIVE = (
+    "설명", "알려", "분석", "요약", "정리", "찾아",
+    "학습", "공부", "pdf", "PDF",
+    "해줘", "해 줘", "해주", "켜줘", "열어", "실행",
+    "코드", "수정", "고쳐", "버그",
+    "왜", "어떻게", "어째서", "무엇", "어때", "본성",
+)
+
 _CONTEXT_RECALL_TOKENS = (
     "방금", "아까", "지난", "전에", "이전", "어제",
     "그거", "그것", "그건", "거기", "그 얘기", "그 이야기",
@@ -116,6 +136,8 @@ def is_short_greeting_or_check(text: Optional[str]) -> bool:
     t = _normalize(text)
     if not t:
         return True
+    if t.startswith("!"):
+        return False
     if has_explicit_recall_intent(t):
         return False
     low = t.lower()
@@ -128,6 +150,57 @@ def is_short_greeting_or_check(text: Optional[str]) -> bool:
     if len(t) < 24 and n_kw <= 2 and any(tok in low for tok in _GREETING_TOKENS):
         return True
     return False
+
+
+def is_casual_small_talk(text: Optional[str]) -> bool:
+    """일상 잡담·감정 공유 — RAG·본체 사고 회수 차단."""
+    t = _normalize(text)
+    if not t or len(t) > 40:
+        return False
+    if has_explicit_recall_intent(t):
+        return False
+    low = t.lower()
+    if any(neg in low or neg in t for neg in _CASUAL_NEGATIVE):
+        return False
+    if "?" in t or "？" in t:
+        if any(q in t for q in ("왜", "어떻", "무엇", "뭐", "설명", "알려", "어때", "본성")):
+            return False
+    if not any(p in t for p in _CASUAL_PATTERNS):
+        return False
+    if len(_extract_keywords(t)) > 4:
+        return False
+    return True
+
+
+def is_lightweight_chat(text: Optional[str]) -> bool:
+    """인사·잡담·짧은 호응 — Layer 1 reflex."""
+    return is_short_greeting_or_check(text) or is_casual_small_talk(text)
+
+
+def classify_input_layer(text: Optional[str]) -> str:
+    """reflex | reasoning | autonomy. v38: 생존·재정·건강 신호는 reflex 우선."""
+    t = _normalize(text)
+    if not t:
+        return "reflex"
+
+    try:
+        from hwido_emotional_resonance import detect_critical_emotion
+
+        category, conf = detect_critical_emotion(t)
+        if category and conf >= 0.9:
+            return "reflex"
+    except Exception:
+        pass
+
+    if t.startswith("!") or any(
+        k in t for k in ("학습해", "PDF 정리", "pdf 정리", "코드 수정", "실행해", "!신경", "!pdf")
+    ):
+        return "autonomy"
+    if any(k in t for k in ("학습해줘", "pdf 학습", "번역해", "자가코딩", "코드 수정")):
+        return "autonomy"
+    if is_lightweight_chat(text):
+        return "reflex"
+    return "reasoning"
 
 
 def has_explicit_recall_intent(text: Optional[str]) -> bool:
@@ -161,7 +234,7 @@ def filter_past_blocks(query: str, blocks: Iterable[str], *, max_blocks: int = 3
         return []
     if has_explicit_recall_intent(query):
         return src[:max_blocks]
-    if is_short_greeting_or_check(query):
+    if is_short_greeting_or_check(query) or is_casual_small_talk(query):
         return []
     out: List[str] = []
     for b in src:
@@ -174,6 +247,6 @@ def filter_past_blocks(query: str, blocks: Iterable[str], *, max_blocks: int = 3
 
 def should_inject_integration_notes(query: str) -> bool:
     """통합 힌트(키워드 스냅샷) 주입 여부. 인사·짧은 입력엔 미주입."""
-    if is_short_greeting_or_check(query):
+    if is_lightweight_chat(query):
         return False
     return True

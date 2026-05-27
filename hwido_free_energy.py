@@ -107,7 +107,9 @@ def classify_master_intent_label(text: str) -> str:
         return "learning"
     if re.search(r"(다운로드|보고|실행|해줘|명령|켜|열어|띄워)", u, re.I):
         return "command"
-    if "?" in u or re.search(r"(뭐|왜|어떻|설명|말해|알려)", u):
+    if "?" in u or re.search(
+        r"(뭐|왜|어떻|설명|말해|알려|궁금|뭐지|뭐임|어떡|되는지)", u, re.I
+    ):
         return "question"
     return "dialogue"
 
@@ -288,6 +290,8 @@ class FreeEnergyMinimizer:
         b = normalize_distribution(beliefs)
         top = max(INTENT_LABELS, key=lambda k: b.get(k, 0.0))
         second = sorted(INTENT_LABELS, key=lambda k: -b.get(k, 0.0))[1]
+        if top in ("question", "dialogue", "greeting"):
+            return ""
         if top == "learning" or second == "learning":
             return (
                 "마스터, 다음에 PDF 학습이나 코퍼스 정리를 도와드릴까요? "
@@ -499,7 +503,7 @@ def active_inference_after_response(
         "hwido_fep_last_distribution",
         json.dumps(dist, ensure_ascii=False),
     )
-    proactive = select_proactive_utterance(memory_mgr, prec, dist, mini)
+    proactive = select_proactive_utterance(memory_mgr, prec, dist, mini, user_input)
     memory_mgr.set_system_kv("hwido_fep_active_turn", "1")
     memory_mgr.set_system_kv("hwido_fep_precision_zone", precision_zone_label(prec))
     return proactive, prec, dist
@@ -510,6 +514,7 @@ def select_proactive_utterance(
     precision: float,
     dist: Dict[str, float],
     mini: Optional[FreeEnergyMinimizer] = None,
+    user_input: str = "",
 ) -> str:
     """
     P2 FEP 구간:
@@ -526,6 +531,14 @@ def select_proactive_utterance(
     last_ts = float(memory_mgr.get_system_kv("hwido_proactive_last_ts", "0") or "0")
     if time.time() - last_ts < _proactive_cooldown_sec():
         return ""
+    ui = (user_input or "").strip()
+    try:
+        from hwido_dialogue_router import is_curiosity_trigger, is_greeting
+
+        if is_greeting(ui) or is_curiosity_trigger(ui):
+            return ""
+    except Exception:
+        pass
     m = mini or FreeEnergyMinimizer()
     memory_mgr.set_system_kv("hwido_proactive_last_ts", str(time.time()))
     return m.proactive_action_select(dist)

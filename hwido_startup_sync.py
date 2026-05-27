@@ -13,7 +13,7 @@ HudLog = Optional[Callable[[str], None]]
 
 
 def _boot_sync_on() -> bool:
-    return (os.getenv("HWIDO_BOOT_STARTUP_SYNC", "1") or "1").strip().lower() in (
+    return (os.getenv("HWIDO_BOOT_STARTUP_SYNC", "0") or "0").strip().lower() in (
         "1",
         "true",
         "yes",
@@ -23,6 +23,15 @@ def _boot_sync_on() -> bool:
 
 def _oauth_boot_notice_on() -> bool:
     return (os.getenv("HWIDO_OAUTH_BOOT_NOTICE", "1") or "1").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def _oauth_auto_boot_auth_on() -> bool:
+    return (os.getenv("HWIDO_OAUTH_AUTO_REAUTH", "1") or "1").strip().lower() in (
         "1",
         "true",
         "yes",
@@ -53,8 +62,10 @@ def _emit_oauth_boot_hud(memory_mgr: Any, result: Dict[str, Any], hud_log: HudLo
     if result.get("ok"):
         hud_log(f"[OAuth 부팅] {status}: {result.get('msg', '')[:72]}")
         return
-    if status in ("needs_auth", "no_client_json", "no_google_pkg"):
-        hud_log("[OAuth 부팅] 토큰 없음/만료 — py scripts/setup_google_oauth.py")
+    if status == "reauth_started":
+        hud_log("[OAuth 부팅] 토큰 재인증 자동 진행 중")
+    elif status in ("needs_auth", "no_client_json", "no_google_pkg"):
+        hud_log("[OAuth 부팅] 토큰 없음/만료 — 자동 재인증 대기")
     else:
         hud_log(f"[OAuth 부팅] {status}: {result.get('msg', '')[:72]}")
     try:
@@ -84,6 +95,7 @@ def sync_oauth_token(
             _client_secrets_path,
             _token_path,
             _env_on,
+            _oauth_auto_reauth_on,
             ensure_client_secrets_file,
             google_packages_available,
         )
@@ -137,7 +149,7 @@ def sync_oauth_token(
         except Exception as e:
             logger.warning(f"[StartupSync] token load: {e}")
 
-    if allow_browser_auth and os.getenv("HWIDO_BOOT_OAUTH_INTERACTIVE", "0") == "1":
+    if allow_browser_auth and os.getenv("HWIDO_BOOT_OAUTH_INTERACTIVE", "1") == "1":
         creds = loader.load_credentials()
         if creds and creds.valid:
             out["ok"] = True
@@ -145,6 +157,12 @@ def sync_oauth_token(
             out["msg"] = "OAuth browser auth OK"
             if hud_log:
                 hud_log("[부팅] OAuth 브라우저 인증 완료")
+            return out
+        if _oauth_auto_reauth_on():
+            out["status"] = "reauth_started"
+            out["msg"] = "OAuth auto reauth in progress"
+            if hud_log:
+                hud_log("[부팅] OAuth 자동 재인증 시작")
             return out
 
     out["status"] = "needs_auth"
@@ -205,7 +223,11 @@ def run_boot_startup_bundle(
     if hud_log:
         hud_log("[부팅] 토큰·유지보수 자동 점검 시작")
 
-    bundle["oauth"] = sync_oauth_token(memory_mgr, hud_log=hud_log)
+    bundle["oauth"] = sync_oauth_token(
+        memory_mgr,
+        allow_browser_auth=_oauth_auto_boot_auth_on(),
+        hud_log=hud_log,
+    )
     _persist_oauth_boot(memory_mgr, bundle["oauth"])
     _emit_oauth_boot_hud(memory_mgr, bundle["oauth"], hud_log)
     bundle["maintain"] = run_boot_self_maintain(toolbox, hud_log=hud_log)

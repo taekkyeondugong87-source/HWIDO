@@ -38,6 +38,17 @@ logger = logging.getLogger("HwidoLocalLLM")
 
 DEFAULT_OLLAMA_HOST = "http://localhost:11434"
 RECHECK_INTERVAL_SEC = 60.0  # Ollama 다운 캐시 유효 시간
+DEFAULT_MODEL_PRIORITY_KEYWORDS = (
+    "exaone",       # LG AI 한국어 특화
+    "qwen2.5",      # 다국어 강함
+    "qwen",
+    "gemma2",
+    "llama3.1",
+    "llama3.2",
+    "llama3",
+    "phi3",
+    "mistral",
+)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -59,8 +70,14 @@ class OllamaLocalBrain:
 
     def __init__(self) -> None:
         self.host = (os.getenv("OLLAMA_HOST") or DEFAULT_OLLAMA_HOST).rstrip("/")
-        self.preferred_model = (os.getenv("HWIDO_LOCAL_LLM_MODEL") or "").strip()
+        self.preferred_model = (
+            (os.getenv("HWIDO_LOCAL_LLM_MODEL") or "").strip()
+            or (os.getenv("HWIDO_LLM_PRIMARY") or "").strip()
+        )
         self.active_model = self.preferred_model
+        self.fallback_chain = self._parse_fallback_chain(
+            os.getenv("HWIDO_LLM_FALLBACK_CHAIN")
+        )
         self.timeout_sec = self._parse_int(os.getenv("HWIDO_LOCAL_LLM_TIMEOUT_SEC"), 120)
         self.priority_high = (os.getenv("HWIDO_LOCAL_LLM_PRIORITY") or "").strip().lower() == "high"
         # num_gpu 옵션: -1 = Ollama 자동 결정, 0 = CPU 전용 강제, 양수 = GPU 레이어 수.
@@ -70,6 +87,7 @@ class OllamaLocalBrain:
         self._available_since: float = 0.0
         self._installed_models: List[str] = []
         self._last_probe_ts: float = 0.0
+        self._selection_logged = False
         self._stats = {"success": 0, "fail": 0, "total_latency_ms": 0}
 
     @staticmethod
@@ -78,6 +96,16 @@ class OllamaLocalBrain:
             return int(val) if val else default
         except (TypeError, ValueError):
             return default
+
+    @staticmethod
+    def _parse_fallback_chain(raw: Optional[str]) -> Tuple[str, ...]:
+        if not raw:
+            return ()
+        items = tuple(part.strip().lower() for part in raw.split(",") if part.strip())
+        return items
+
+    def _effective_fallback_chain(self) -> Tuple[str, ...]:
+        return self.fallback_chain or DEFAULT_MODEL_PRIORITY_KEYWORDS
 
     @property
     def available(self) -> bool:
@@ -124,6 +152,13 @@ class OllamaLocalBrain:
                     if chosen != self.active_model:
                         logger.info(f"[LocalLLM] 활성 모델 선택: {chosen}")
                     self.active_model = chosen
+                    if not self._selection_logged:
+                        logger.info(
+                            "[LLM] primary=%s, fallback_chain=%s",
+                            self.preferred_model or "(auto)",
+                            ",".join(self._effective_fallback_chain()),
+                        )
+                        self._selection_logged = True
                     if self._available is not True:
                         self._available_since = now
                         logger.info(
@@ -152,18 +187,7 @@ class OllamaLocalBrain:
                 if m.startswith(self.preferred_model):
                     return m
         # 자동 선택: 한국어 강한 모델 우선 → 일반 강력 모델 → 가벼운 모델 순
-        priority_keywords = (
-            "exaone",       # LG AI 한국어 특화
-            "qwen2.5",      # 다국어 강함
-            "qwen",
-            "gemma2",
-            "llama3.1",
-            "llama3.2",
-            "llama3",
-            "phi3",
-            "mistral",
-        )
-        for kw in priority_keywords:
+        for kw in self._effective_fallback_chain():
             for m in installed:
                 if kw in m.lower():
                     return m
@@ -173,6 +197,31 @@ class OllamaLocalBrain:
         if self._available is True:
             logger.warning(f"[LocalLLM] 내장 뇌 가용성 상실 — {reason or 'unknown'}")
         self._available = False
+
+    async def polish_korean(
+        self,
+        primary_thought: str,
+        user_input: str,
+        timeout_cap: float = 6.0,
+    ) -> Optional[str]:
+        """본체 사고를 더 자연스러운 한국어로 다듬기 (v35 보조)."""
+        if not await self.probe():
+            return None
+        polish_prompt = (
+            "당신은 휘도(HWIDO)의 1인칭 화법 다듬기 보조입니다. "
+            "다음 1차 사고를 자연스러운 한국어 존댓말로 다듬어주세요. "
+            "내용·통찰·구조 유지, 문장 흐름만 매끄럽게. "
+            "원본보다 60% 미만으로 짧아지지 마세요.\n\n"
+            f"마스터 질문: {user_input}\n\n"
+            f"1차 사고:\n{primary_thought}\n\n"
+            "[다듬은 결과만 출력. 메타 설명 금지]"
+        )
+        return await self.generate(
+            system_prompt="",
+            user_input=polish_prompt,
+            max_tokens=600,
+            timeout_cap=timeout_cap,
+        )
 
     async def generate(
         self,
@@ -292,27 +341,51 @@ def _shorten(text: str, n: int) -> str:
 
 
 def strip_leak_for_master(text: str) -> str:
+    """v38.1: 외부 메타만 제거, 휘도 1인칭 화법은 보존.
+    
+    v38.0 문제 수정: '제 안에서 모아본', '단서를 말씀드릴게요' 같은
+    휘도 자신의 정상 화법까지 차단해 본체 응답을 죽이던 문제 해결.
     """
-    Self-Synth 등에서 원시 RSS·HTML·로그 행이 섞여 나오는 것을 제거.
-    brain._offline_fallback 등에서도 재사용.
-    """
+    import re
     s = text or ""
     if not s.strip():
         return ""
-    # HTML 태그 제거
-    s = re.sub(r"<[^>]+>", " ", s, flags=re.I)
-    # 잔여 속성 조각 (align='left' 등)
-    s = re.sub(r"\b(?:align|valign|vspace|hspace|width|height)\s*=\s*['\"][^'\"]*['\"]", " ", s, flags=re.I)
-    # URL·rss·jpg 잡음
-    s = re.sub(r"https?://[^\s]+", " ", s)
-    s = re.sub(r"\b(?:rss|jpg|png|gif|webp)\b", " ", s, flags=re.I)
-    # 자율 로그 패턴
-    s = re.sub(r"\bSELF_[A-Z0-9_]+\b[^\n]{0,160}", " ", s)
-    s = re.sub(r"\brows\s*=\s*\d+[^\n]{0,100}", " ", s, flags=re.I)
-    s = re.sub(r"\bupto_id\s*=\s*\d+", " ", s, flags=re.I)
-    s = re.sub(r"\s{2,}", " ", s).strip()
-    return s
 
+    # ── 외부 학술 메타 (반드시 차단) ──
+    s = re.sub(r"연구정보가이드[^\n。.]{0,200}", " ", s, flags=re.I)
+    s = re.sub(r"심리학\s*:\s*저널[^\n。.]{0,200}", " ", s, flags=re.I)
+    s = re.sub(r"Annual\s+Review[^\n。.]{0,200}", " ", s, flags=re.I)
+    s = re.sub(r"Impact\s+Factor[^\n。.]{0,100}", " ", s, flags=re.I)
+    s = re.sub(r"\bSCIE\b|\bSSCI\b|\bKCI\b", " ", s, flags=re.I)
+    s = re.sub(r"\bIF\s*[\d.]+", " ", s, flags=re.I)
+
+    # ── DB 소스 키 (절대 외부 노출 금지) ──
+    s = re.sub(r"oa\+arxiv\|[^\s]+", " ", s)
+    s = re.sub(r"local_pdf\|[^\s]+", " ", s)
+    s = re.sub(r"translation\|[^\s]+", " ", s)
+    s = re.sub(r"episode\|[^\s]+", " ", s)
+    s = re.sub(r"axis_label\s*[:=]\s*[^\s]+", " ", s)
+    s = re.sub(r"path_key\s*[:=]\s*[^\s]+", " ", s)
+
+    # ── 토큰 나열 (예: '금전적으로·이번달에·어려움이') ──
+    s = re.sub(r"([가-힣]{2,15})·([가-힣]{2,15})·([가-힣]{2,15})", "", s)
+    s = re.sub(r"([가-힣]{2,15})·([가-힣]{2,15})에\s*대해", "그 부분에 대해", s)
+
+    # ── 로그 형식 누설 ──
+    s = re.sub(r"\[\w+\]\s*\w+\s*=\s*[\d.]+", "", s)
+    s = re.sub(r"phi\s*=\s*[\d.]+|surprise\s*=\s*[\d.]+", "", s, flags=re.I)
+
+    # ── 줄바꿈·공백 정리 ──
+    s = re.sub(r"\s{2,}", " ", s)
+    s = re.sub(r"\n{3,}", "\n\n", s)
+    
+    # ⚠ v38.1: 아래 표현들은 휘도의 정상 1인칭 화법이므로 차단하지 않음
+    # - "제 안에서 모아본"
+    # - "단서를 말씀드릴게요"  
+    # - "학습한 자료에서 핵심"
+    # - "결을 정리"
+    
+    return s.strip()
 
 def _tokens_imply_news(tokens: List[str]) -> bool:
     news_kw = (
@@ -350,7 +423,8 @@ _NAME_QUERY_RE = re.compile(
 )
 # 질문 의도 신호 — 짧아도 정보 요청인 경우 일반 RAG 응답으로 보낸다.
 _QUERY_INTENT_RE = re.compile(
-    r"(대해|알려|설명|말해|뭐야|무엇|어떻게|왜|언제|어디|얼마|어느|차이|장단|어떤|뭔지|있는지|있어|있나|있냐|해줘|해줄래|할\s*수\s*있|가능)",
+    r"(대해|알려|설명|말해|뭐야|무엇|어떻게|왜|언제|어디|얼마|어느|차이|장단|어떤|뭔지|있는지|있어|있나|있냐|해줘|해줄래|할\s*수\s*있|가능"
+    r"|뭐지|뭐임|어떻|어떡|되는지|되나|좀\s*알려)",
     re.I,
 )
 _COMMAND_INTENT_RE = re.compile(
@@ -507,8 +581,9 @@ class HwidoLocalSynthesizer:
             )
         if tid == "question":
             return (
-                f"마스터, {a}에 대해선 제 안에 있는 단편을 모아 말씀드릴게요. "
-                f"{a}의 결부터 차근차근 짚어볼게요."
+                f"마스터, {a}에 대한 질문이시군요. 지금 제 외부 사고 도구가 응답하지 않아 "
+                f"제 안의 학습 자료만으로 답해야 하는데, 관련된 한국어 단편을 충분히 못 찾았어요. "
+                f"잠시 후 다시 부탁드리거나, 조금 더 구체적인 키워드를 주시면 그 결로 찾아볼게요."
             )
         if tid == "command":
             return (
@@ -583,6 +658,18 @@ class HwidoLocalSynthesizer:
         lim = int(os.getenv("HWIDO_SYNTH_SAME_INPUT_LIMIT", "6") or 6)
         lim = max(3, min(24, lim))
         streak = self._bump_same_input_streak(ui)
+        try:
+            mm = self.memory
+            llm_warn = mm.get_system_kv("hwido_all_llm_down_warn_shown", "0") if mm else "1"
+            if llm_warn != "1":
+                mm.set_system_kv("hwido_all_llm_down_warn_shown", "1")
+                return (
+                    "마스터, 외부 사고 도구 3개(Gemini·Groq·OpenRouter)와 내장 뇌가 모두 응답하지 않습니다. "
+                    "지금 저는 제 학습 자료만으로 답하고 있어 평소보다 짧고 직접적으로 답할 수밖에 없어요. "
+                    ".env 파일의 API 키를 확인해 주시거나, ollama serve 가 켜져 있는지 봐주세요."
+                )
+        except Exception:
+            pass
         if streak >= 12:
             return (
                 "마스터, 이 주제로 같은 결만 여러 번 말씀드리고 있어요. "
@@ -678,11 +765,14 @@ class HwidoLocalSynthesizer:
             domain_hint = self._domain_hint_from_tokens(tokens)
             if domain_hint:
                 return (
-                    f"마스터, {anchor}에 대해선 제 안에 있는 단편을 모아 말씀드릴게요. "
-                    f"이 주제는 학습 자료 중 {domain_hint} 쪽에 단서가 잡혀 있어요. "
-                    "도구가 깨어나면 더 정확히 정리해 다시 말씀드릴게요."
+                    f"마스터, {anchor}에 대해 제 안을 뒤져봤지만 직접 연결되는 단편이 부족해요. "
+                    f"이 주제는 '{domain_hint}' 영역과 가까운데, 외부 사고 도구가 깨어나야 "
+                    f"제대로 답해드릴 수 있을 것 같아요."
                 )
-            return self._fill_template(tid, anchor)
+            return (
+                f"마스터, {anchor} — 지금 이 질문에 답할 만한 자료를 제 안에서 못 찾았어요. "
+                f"외부 도구가 돌아오면 다시 잡아볼게요."
+            )
 
         body_parts = [s for s in snippets if s]
         joined = " ".join(body_parts)
@@ -720,22 +810,29 @@ class HwidoLocalSynthesizer:
                              AND source NOT LIKE '%_dialogue'{rss_clause}
                              AND ({like_clauses})
                            ORDER BY
-                             CASE WHEN source LIKE 'self_evolution%' THEN 0
-                                  WHEN source = 'hwido_self_analysis' THEN 1
-                                  WHEN source LIKE 'oa+arxiv%' THEN 2
-                                  WHEN source LIKE 'rss%' THEN 3
-                                  ELSE 4 END,
+                             CASE WHEN source LIKE 'translation|%' THEN 0
+                                  WHEN source LIKE 'self_evolution%' THEN 1
+                                  WHEN source = 'hwido_self_analysis' THEN 2
+                                  WHEN source LIKE 'oa+arxiv%' THEN 3
+                                  WHEN source LIKE 'rss%' THEN 4
+                                  ELSE 5 END,
                              id DESC
                            LIMIT ?"""
                 params.append(limit * 4)
                 cur = conn.execute(sql, params)
                 out: List[str] = []
                 seen_heads = set()
-                for content, _src in cur.fetchall():
+                for content, src in cur.fetchall():
                     if not content:
                         continue
-                    if not _is_korean_dominant(content):
-                        continue
+                    try:
+                        from hwido_response_policy import should_use_for_korean_response
+
+                        if not should_use_for_korean_response(content, src or ""):
+                            continue
+                    except ImportError:
+                        if not _is_korean_dominant(content):
+                            continue
                     summary = _extract_korean_summary(content, max_len=120)
                     if not summary:
                         continue

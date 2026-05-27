@@ -1,0 +1,52 @@
+{
+  "version": "v36.0",
+  "generated_at": "2026-05-22T02:58:12.768485+00:00",
+  "passed": 11,
+  "total": 11,
+  "checks": [
+    {
+      "item": "module hwido_default_mode_network",
+      "ok": true
+    },
+    {
+      "item": "module hwido_imagination_engine",
+      "ok": true
+    },
+    {
+      "item": "module hwido_episodic_memory",
+      "ok": true
+    },
+    {
+      "item": "module hwido_emotional_resonance",
+      "ok": true
+    },
+    {
+      "item": "module hwido_sentient_policy",
+      "ok": true
+    },
+    {
+      "item": "DMN MODES",
+      "ok": true
+    },
+    {
+      "item": "Imagination MODES",
+      "ok": true
+    },
+    {
+      "item": "IntentDispatcher v36 patterns",
+      "ok": true
+    },
+    {
+      "item": "UnifiedWorker v36 handlers",
+      "ok": true
+    },
+    {
+      "item": "Brain emotional hook",
+      "ok": true
+    },
+    {
+      "item": "HWIDO_DMN default",
+      "ok": true
+    }
+  ]
+}

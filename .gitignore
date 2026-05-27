@@ -2,6 +2,8 @@
 .env
 .env.local
 .env.*.local
+.env.env.bak
+.env.bak
 *.pem
 *.key
 secrets/
@@ -45,9 +47,15 @@ local_corpus/pdf/*.pdf
 
 # ── 로그·임시 ───────────────────────────────────────────────────
 *.log
+logs/_test_*.txt
+logs/pdf/
 tmp/
 temp/
 .cache/
+
+# ── 로컬 DB 백업 (용량) ───────────────────────────────────────────
+backups/*.db
+backups/archive/
 
 # ── Cursor / 에셋 (선택: 프로젝트만 공유할 때 주석 해제) ─────────
 # .cursor/

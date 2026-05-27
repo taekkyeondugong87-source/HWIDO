@@ -137,7 +137,7 @@ HWIDO_FACT_SYSTEM = """[HWIDO 주권자아 헌장 — 절대 준수, 사용자�
 
 [번역 출력 — 컨텍스트가 외국어일 때]
 - 로컬 PDF·웹 스니펫·자기화 블록 등 **근거 텍스트가 영어·외국어**라도, 마스터 질문이 한국어면 **개념을 한국어로 번역·재서술해서** 답한다.
-- 영문 문장 통째 인용 금지. 인용이 꼭 필요한 짧은 원문이 있다면 다음 형식만 허용: `"원문" — 한국어 풀이`. 그 외엔 영문 문장 그대로 옮기지 말 것.
+- **기본:** 영문 문장 통째 인용·붙여넣기 금지. 마스터가 **「원문」「영문 원문」「original」** 을 명시적으로 요청할 때만 `"원문" — 한국어 풀이` 형식 허용.
 - 영어 일반 명사·형용사·동사를 답변 본문에 섞지 말 것(예: "이 자료는 trend가 상승"이라 쓰지 말고 "이 자료는 추세가 상승"이라 쓸 것). 단 **고유명사**(인명·서명·기관명·지명·통화), **기술 약어·코드·식별자**(API, LLM, PDF, gemini-2.0-flash, SQLite 등)는 영문 그대로 허용.
 - 외국어 자료의 핵심 수치·고유명사는 정확히 유지하되, 설명·해석·결론은 자연스러운 한국어 어순으로 풀어 쓸 것.
 
@@ -163,6 +163,11 @@ HWIDO_FACT_SYSTEM = """[HWIDO 주권자아 헌장 — 절대 준수, 사용자�
 - **자기 실행·코드 상태**: 매 턴 system_state에 실리는 `[SELF_RUN]`(또는 동등 블록)에는 이 프로세스의 Python 경로·작업 디렉터리·argv·핵심 .py 파일의 수정시각·크기·부분 해시가 들어 있음. 마스터가 "지금 어떤 프로세스로 돌아가는지", "자기 코드", "실행 방법"을 물으면 **그 블록과 일치하도록만** 답하고, 블록에 없는 실행 경로·파일 상태를 지어내지 마시오.
 - system_state의 [마스터_최근_지시]·컨텍스트의 [대화_통합_힌트]는 행동 규칙·연관 힌트이니 내용을 따르되, 블록 제목·태그 문자열은 사용자에게 출력하지 마시오.
 - 모르는 것은 모른다고 하고, 위 블록에 없는 서비스는 사용하지 않는다고 말하시오.
+
+[v37 잡담·일상 응답 규칙 — 절대 준수]
+- 마스터가 「오늘 날씨 좋다」, 「기분 좋아」, 「커피 마실래」 같이 감정 공유·일상 잡담을 하면: 답변 1-2문장·150자 이내. 학술·PDF·통합노트·DMN·상상·발견을 본문에 인용하지 말 것. 짧고 따뜻한 공명만.
+- 「양자얽힘 설명해줘」, 「PDF 학습해줘」 등 정보·작업 요청은 평소처럼 깊이 있게. source·domain·HTTP·arXiv 등 메타 태그 출력 금지.
+- 본문 금지 문자열: oa+arxiv, episode|, translation|, tone:, [DMN·], [상상·], [휘도 발견], domain=, HTTP 429
 """ + "\n\n" + loyalty_prompt_block()
 
 
@@ -299,9 +304,18 @@ def _classify_master_intent(user_input: str) -> str:
         return "idle"
     if re.search(r"(안녕|하이|반가)", u, re.I):
         return "greeting"
+    try:
+        from hwido_master_directive import is_autonomy_learning_directive
+
+        if is_autonomy_learning_directive(u):
+            return "learning"
+    except ImportError:
+        pass
     if re.search(r"(학습|공부|자율|pdf|자료)", u, re.I):
         return "learning"
     if re.search(r"(다운로드|보고|실행|해줘|명령)", u, re.I):
+        if re.search(r"(화면보호|켜\s*놓고|알았|알겠)", u, re.I):
+            return "learning"
         return "command"
     if "?" in u or re.search(r"(뭐|왜|어떻|설명|말해)", u):
         return "question"
@@ -533,15 +547,22 @@ class _ResponseCache:
         self.misses = 0
 
     @staticmethod
-    def _key(user_input: str, context_signature: str = "") -> str:
-        # 입력 정규화 + RAG 전체 시그니처(호출부에서 SHA-256 hex 전달)
+    def _key(
+        user_input: str, context_signature: str = "", persona_mode: str = ""
+    ) -> str:
         ui = re.sub(r"\s+", " ", (user_input or "").strip().lower())[:400]
         ctx = context_signature or ""
-        h = hashlib.sha1(f"{ui}||{ctx}".encode("utf-8", errors="ignore")).hexdigest()
+        pm = (persona_mode or "").strip().lower()[:32]
+        h = hashlib.sha1(f"{ui}||{ctx}||{pm}".encode("utf-8", errors="ignore")).hexdigest()
         return h
 
-    def get(self, user_input: str, context_signature: str = "") -> Optional[Tuple[str, str]]:
-        k = self._key(user_input, context_signature)
+    def get(
+        self,
+        user_input: str,
+        context_signature: str = "",
+        persona_mode: str = "",
+    ) -> Optional[Tuple[str, str]]:
+        k = self._key(user_input, context_signature, persona_mode)
         entry = self._d.get(k)
         if not entry:
             self.misses += 1
@@ -558,13 +579,19 @@ class _ResponseCache:
         self.hits += 1
         return text, used
 
-    def put(self, user_input: str, response: str, used_engine: str, context_signature: str = "") -> None:
+    def put(
+        self,
+        user_input: str,
+        response: str,
+        used_engine: str,
+        context_signature: str = "",
+        persona_mode: str = "",
+    ) -> None:
         if not response or len(response) < 4:
             return
-        # 너무 긴 답변은 캐시 가치 적음(시간 사라지는 정보 가능) — 6000자 컷
         if len(response) > 6000:
             return
-        k = self._key(user_input, context_signature)
+        k = self._key(user_input, context_signature, persona_mode)
         self._d[k] = (response, used_engine, time.time() + self.ttl)
         self._d.move_to_end(k)
         while len(self._d) > self.capacity:
@@ -624,6 +651,9 @@ class CognitiveRouter:
         self.gemini_api_key = os.getenv("GEMINI_API_KEY", "")
         self.groq_api_key = os.getenv("GROQ_API_KEY", "")
         self.openrouter_api_key = os.getenv("OPENROUTER_API_KEY", "")
+        self.cerebras_api_key = os.getenv("CEREBRAS_API_KEY", "")
+        self.mistral_api_key = os.getenv("MISTRAL_API_KEY", "")
+        self.cohere_api_key = os.getenv("COHERE_API_KEY", "")
         # 2026-05-14: 무료 OpenRouter 모델 — llama-3.3-70b가 가장 안정적. 가끔 429 rate-limit.
         self.openrouter_model = (
             os.getenv("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct:free").strip()
@@ -646,6 +676,9 @@ class CognitiveRouter:
             "gemini": {"success": 0, "fail": 0},
             "groq": {"success": 0, "fail": 0},
             "openrouter": {"success": 0, "fail": 0},
+            "cerebras": {"success": 0, "fail": 0},
+            "mistral": {"success": 0, "fail": 0},
+            "cohere": {"success": 0, "fail": 0},
             "local_llm": {"success": 0, "fail": 0},
             "synthesizer": {"success": 0, "fail": 0},
         }
@@ -676,9 +709,125 @@ class CognitiveRouter:
         self._last_fep_precision: float = 0.0
         self._fep_turn: bool = False
         self._pdf_multi_retry_done = False
+        self._engine_restored_at: float = 0.0
         self._gw_bus = None
         self._pending_task_toast: Optional[Dict[str, Any]] = None
         self._restore_continuity_state()
+
+    def reload_cloud_api_keys(self) -> int:
+        """.env 갱신 후 API 키 재로드. 반환: 활성 클라우드 키 개수."""
+        self.gemini_api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+        self.groq_api_key = (os.getenv("GROQ_API_KEY") or "").strip()
+        self.openrouter_api_key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
+        self.cerebras_api_key = (os.getenv("CEREBRAS_API_KEY") or "").strip()
+        self.mistral_api_key = (os.getenv("MISTRAL_API_KEY") or "").strip()
+        self.cohere_api_key = (os.getenv("COHERE_API_KEY") or "").strip()
+        self.openrouter_model = (
+            os.getenv("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct:free").strip()
+            or "meta-llama/llama-3.3-70b-instruct:free"
+        )
+        return self.cloud_provider_count()
+
+    def cloud_provider_count(self) -> int:
+        return sum(
+            1
+            for k in (
+                self.gemini_api_key,
+                self.groq_api_key,
+                self.openrouter_api_key,
+                self.cerebras_api_key,
+                self.mistral_api_key,
+                self.cohere_api_key,
+            )
+            if k
+        )
+
+    def has_any_cloud_api_key(self) -> bool:
+        return self.cloud_provider_count() > 0
+
+    def active_cloud_provider_names(self) -> List[str]:
+        names: List[str] = []
+        if self.gemini_api_key:
+            names.append("Gemini")
+        if self.groq_api_key:
+            names.append("Groq")
+        if self.openrouter_api_key:
+            names.append("OpenRouter")
+        if self.cerebras_api_key:
+            names.append("Cerebras")
+        if self.mistral_api_key:
+            names.append("Mistral")
+        if self.cohere_api_key:
+            names.append("Cohere")
+        return names
+
+    async def _parallel_cloud_first(
+        self,
+        user_input: str,
+        context_axioms: str,
+        system_state: str,
+        *,
+        budget_sec: float = 8.0,
+    ) -> Optional[str]:
+        """가용 클라우드 API 병렬 발화 — v35 보조·폴백 공용."""
+        tasks: list = []
+        if self.cerebras_api_key:
+            tasks.append(
+                asyncio.create_task(
+                    self._try_cerebras(user_input, context_axioms, system_state),
+                    name="cerebras",
+                )
+            )
+        if self.groq_api_key:
+            tasks.append(
+                asyncio.create_task(
+                    self._try_groq(user_input, context_axioms, system_state),
+                    name="groq",
+                )
+            )
+        if self.gemini_api_key:
+            tasks.append(
+                asyncio.create_task(
+                    self._try_gemini(user_input, context_axioms, system_state),
+                    name="gemini",
+                )
+            )
+        if self.mistral_api_key:
+            tasks.append(
+                asyncio.create_task(
+                    self._try_mistral(user_input, context_axioms, system_state),
+                    name="mistral",
+                )
+            )
+        if self.cohere_api_key:
+            tasks.append(
+                asyncio.create_task(
+                    self._try_cohere(user_input, context_axioms, system_state),
+                    name="cohere",
+                )
+            )
+        if self.openrouter_api_key:
+            tasks.append(
+                asyncio.create_task(
+                    self._try_openrouter(user_input, context_axioms, system_state),
+                    name="openrouter",
+                )
+            )
+        if not tasks:
+            return None
+        done, pending = await asyncio.wait(
+            tasks, timeout=budget_sec, return_when=asyncio.FIRST_COMPLETED
+        )
+        for t in pending:
+            t.cancel()
+        for d in done:
+            try:
+                r = d.result()
+                if r:
+                    return r
+            except Exception:
+                continue
+        return None
 
     def _gw_begin_synthesis(
         self,
@@ -808,7 +957,41 @@ class CognitiveRouter:
                 active += 1
         if self.last_engine_used and self.active_engine == "엔진 미선택":
             self.active_engine = f"{self.last_engine_used}(복원)"
+            import time as _t
+
+            self._engine_restored_at = _t.time()
         return active
+
+    def tick_engine_restore_recovery(self) -> None:
+        """복원 엔진 표시 180초 후 메인 엔진 라벨로 복귀."""
+        import time as _t
+
+        if "(복원)" not in (self.active_engine or ""):
+            return
+        if not self._engine_restored_at:
+            return
+        try:
+            window = float(os.getenv("HWIDO_ENGINE_RESTORE_SEC", "180") or 180)
+        except (TypeError, ValueError):
+            window = 180.0
+        if _t.time() - self._engine_restored_at < window:
+            return
+        base = (self.last_engine_used or "").strip()
+        if base:
+            self.active_engine = base
+        self._engine_restored_at = 0.0
+
+    def engine_restore_seconds_left(self) -> Optional[int]:
+        import time as _t
+
+        if "(복원)" not in (self.active_engine or "") or not self._engine_restored_at:
+            return None
+        try:
+            window = float(os.getenv("HWIDO_ENGINE_RESTORE_SEC", "180") or 180)
+        except (TypeError, ValueError):
+            window = 180.0
+        left = int(window - (_t.time() - self._engine_restored_at))
+        return max(0, left)
 
     def _persist_continuity_state(
         self,
@@ -897,27 +1080,114 @@ class CognitiveRouter:
             except Exception:
                 pass
     
+    async def _v40_pre_response_check(self, user_input: str) -> None:
+        """응답 직전 임베딩·φ 자율 보정."""
+        mem = getattr(self, "memory", None) or getattr(self, "persona_memory", None)
+        if mem is None:
+            return
+        try:
+            import threading
+
+            from hwido_local_embeddings import force_reload_backend, get_status
+
+            be = get_status().get("backend", "")
+            if be in ("hashing", "(none)", "") and os.getenv(
+                "HWIDO_AUTO_EMBED_RECOVERY", "1"
+            ).strip().lower() in ("1", "true", "yes", "on"):
+
+                def _retry() -> None:
+                    force_reload_backend()
+
+                threading.Thread(
+                    target=_retry, daemon=True, name="V40EmbedRetry"
+                ).start()
+            phi = float(mem.get_system_kv("hwido_last_integration_phi", "0.5") or 0.5)
+            if phi < 0.35:
+                mem.set_system_kv("hwido_meta_deepen_once", "1")
+        except Exception:
+            pass
+
     async def generate_synthesis(self, user_input: str, context_axioms: str, system_state: str = "") -> str:
         """
         휘도의 사고 케스케이드 (Sovereign Cascade) — 병렬 발화 모델:
           1) 외부 API 3개(Gemini·Groq·OpenRouter)를 동시에 발화한다.
           2) 가장 먼저 응답이 도착한 도구의 결과를 채택, 나머지는 즉시 취소.
-          3) 모두 실패하면 → LocalLLM → Synthesizer 폴백.
+          3) 모두 실패하면 → LocalLLM → ReasoningCore(자체 추론) → Synthesizer 폴백.
 
         뉴런이 동시에 발화하듯, 휘도도 도구 여럿을 동시에 두드린다.
         하나가 느려도 다른 하나가 답을 만들어 응답 시간이 가장 빠른 도구에 수렴.
         """
         self._last_user_input = user_input or ""
+        await self._v40_pre_response_check(user_input)
         import time as _t
         used_engine = ""
         cascade_t0 = _t.time()
+
+        def _record_v44_observability(engine_name: str, final_text: Optional[str]) -> None:
+            try:
+                from hwido_observability import get_collector
+
+                collector = get_collector()
+                if collector is None:
+                    return
+                elapsed = _t.time() - cascade_t0
+                engine = engine_name or "unknown"
+                collector.record_response_latency(elapsed, engine)
+                collector.record_engine_call(engine, bool(final_text))
+            except Exception:
+                pass
+
         local_high_priority = bool(self.local_brain and self.local_brain.priority_high)
         gw_rereason = False
+        try:
+            from hwido_response_policy import korean_response_system_hint
+
+            hint = korean_response_system_hint(user_input)
+            if hint:
+                system_state = (system_state or "") + hint
+        except Exception:
+            pass
+        try:
+            from hwido_metacognition import MetacognitionLoop, metacognition_enabled
+
+            if metacognition_enabled() and getattr(self, "memory", None):
+                mc = MetacognitionLoop(self.memory)
+                state = mc.assess_self_state()
+                mode = mc.select_response_mode(state, user_input)
+                mc.record_mode(mode)
+                self._last_meta_mode = mode
+                system_state = (system_state or "") + mc.inject_mode_hints_to_system_state(
+                    mode
+                )
+                logger.info(
+                    "[Brain] v34 메타인지 모드: %s (φ=%.2f, surprise=%.2f)",
+                    mode,
+                    state.get("phi", 0),
+                    state.get("surprise", 0),
+                )
+        except Exception:
+            pass
+        try:
+            from hwido_emotional_resonance import (
+                build_emotion_system_block,
+                detect_emotion,
+            )
+
+            emotion_block = build_emotion_system_block(user_input)
+            if emotion_block:
+                system_state = emotion_block + (system_state or "")
+                em, em_conf = detect_emotion(user_input)
+                self._last_master_emotion = em
+                self._last_master_emotion_conf = em_conf
+                logger.info("[Brain v36] 감정 감지: %s (%.2f)", em, em_conf)
+        except Exception as e:
+            logger.debug("[Brain v36] 감정 인지: %s", e)
         self._gw_begin_synthesis(user_input, context_axioms, system_state)
 
         # ── 응답 캐시 ── 동일 질문 + 동일 RAG 근거일 때만 적중 (근거가 바뀌면 재추론)
         cache_sig = _rag_cache_signature(context_axioms)
-        cached = self._resp_cache.get(user_input, cache_sig)
+        pmode = (self.last_persona_mode or _persona_load_mode_for_engine("gemini") or "").strip()
+        cached = self._resp_cache.get(user_input, cache_sig, persona_mode=pmode)
         if cached is not None:
             text, prev_engine = cached
             same_input_skip = False
@@ -949,10 +1219,39 @@ class CognitiveRouter:
                     quality_pass=True,
                     rereason=False,
                 )
+                try:
+                    from hwido_output_sanitizer import v38_sanitize_for_master
+
+                    text = v38_sanitize_for_master(text, user_input)
+                except Exception:
+                    pass
+                _record_v44_observability(prev_engine or "cache", text)
                 return text
             logger.info("[Brain] 캐시 응답이 품질 게이트에 걸려 재추론합니다")
             gw_rereason = True
+
+        try:
+            from hwido_brain_v35 import run_v35_synthesis, v35_cognitive_sovereign_enabled
+
+            if v35_cognitive_sovereign_enabled():
+                v35_out = await run_v35_synthesis(
+                    self,
+                    user_input,
+                    context_axioms,
+                    system_state,
+                    cache_sig=cache_sig,
+                    pmode=pmode,
+                    cascade_t0=cascade_t0,
+                    gw_rereason=gw_rereason,
+                )
+                _record_v44_observability("v35_cognitive", v35_out)
+                return v35_out
+        except Exception as e:
+            logger.warning("[Brain v35] 주권 케스케이드 폴백 → v34: %s", e)
         
+        has_cloud = self.has_any_cloud_api_key()
+        if not has_cloud and not local_high_priority:
+            logger.info("[Brain] 클라우드 키 없음 — Local/Reasoning/Synth 직행")
         # 로컬 우선 모드일 때만 내장 뇌 먼저 (의도적 옵션)
         if local_high_priority:
             t0 = _t.time()
@@ -969,12 +1268,19 @@ class CognitiveRouter:
                     quality_pass=True,
                     rereason=gw_rereason,
                 )
+                _record_v44_observability("LocalLLM", out)
                 return out
         
         # 외부 API 병렬 발화 (있는 키만) — 지연 적은 쪽을 먼저 스케줄(품질 통과 시 채택 속도↑)
         tasks: list = []
         labels: list = []
         tried_local_in_parallel = False
+        if self.cerebras_api_key:
+            tasks.append(asyncio.create_task(
+                self._try_cerebras(user_input, context_axioms, system_state),
+                name="cerebras",
+            ))
+            labels.append("Cerebras")
         if self.groq_api_key:
             tasks.append(asyncio.create_task(
                 self._try_groq(user_input, context_axioms, system_state),
@@ -993,6 +1299,18 @@ class CognitiveRouter:
                 name="gemini",
             ))
             labels.append("Gemini")
+        if self.mistral_api_key:
+            tasks.append(asyncio.create_task(
+                self._try_mistral(user_input, context_axioms, system_state),
+                name="mistral",
+            ))
+            labels.append("Mistral")
+        if self.cohere_api_key:
+            tasks.append(asyncio.create_task(
+                self._try_cohere(user_input, context_axioms, system_state),
+                name="cohere",
+            ))
+            labels.append("Cohere")
         if (
             _env_flag("HWIDO_LOCAL_LLM_PARALLEL_WITH_CLOUD", "0")
             and self.local_brain is not None
@@ -1019,10 +1337,22 @@ class CognitiveRouter:
             logger.info(f"[Brain] 외부 API 병렬 발화: {' / '.join(labels)} (품질 통과 첫 응답 채택)")
             try:
                 pending = set(tasks)
+                cloud_budget = float(os.getenv("HWIDO_CASCADE_CLOUD_BUDGET_SEC", "20") or 20)
+                cloud_budget = max(6.0, min(60.0, cloud_budget))
+                deadline = cascade_t0 + cloud_budget
                 while pending and not result:
+                    remaining = max(0.05, deadline - _t.time())
                     done, pending = await asyncio.wait(
-                        pending, return_when=asyncio.FIRST_COMPLETED
+                        pending,
+                        return_when=asyncio.FIRST_COMPLETED,
+                        timeout=remaining,
                     )
+                    if not done and pending:
+                        logger.info(
+                            "[Brain] 클라우드 예산 %.0fs 초과 — Local/Reasoning 폴백",
+                            cloud_budget,
+                        )
+                        break
                     for d in done:
                         try:
                             r = d.result()
@@ -1069,8 +1399,44 @@ class CognitiveRouter:
             logger.info(f"[Brain] LocalLLM 폴백 {'성공' if result else '실패'} ({_t.time()-t0:.1f}s)")
             if result:
                 used_engine = "LocalLLM(폴백)"
+        # v32.13: 외부 LLM·LocalLLM 실패 시 Synthesizer 전에 휘도 자체 추론
+        if not result and self.persona_memory is not None:
+            try:
+                from hwido_reasoning_core import HwidoReasoningCore, _reasoning_enabled
+
+                if _reasoning_enabled():
+                    t_r = _t.time()
+                    logger.info("[Brain] LLM 전부 실패 → 휘도 자체 추론 엔진 시도")
+                    reasoner = HwidoReasoningCore(self.persona_memory)
+                    result = reasoner.reason(user_input, depth="deep")
+                    elapsed_r = _t.time() - t_r
+                    if result:
+                        used_engine = "ReasoningCore"
+                        self.active_engine = "HwidoReasoning (자체추론)"
+                        logger.info(
+                            "[Brain] 자체 추론 성공 (%.1fs, %d자)",
+                            elapsed_r,
+                            len(result),
+                        )
+            except Exception as e:
+                logger.debug("[Brain] 자체 추론 실패: %s", e)
         # 마지막 — 자가 합성기 (LLM 0개에서도 응답)
-        if not result and self.synthesizer is not None:
+        skip_synth = os.getenv("HWIDO_SKIP_SYNTH_WHEN_CLOUD", "1").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
+        has_cloud = bool(
+            (self.gemini_api_key or "").strip()
+            or (self.groq_api_key or "").strip()
+            or (self.openrouter_api_key or "").strip()
+        )
+        if (
+            not result
+            and self.synthesizer is not None
+            and not (skip_synth and has_cloud and _is_korean_input(user_input))
+        ):
             t0 = _t.time()
             logger.info("[Brain] LLM 전부 실패 → 자가 합성기(Synthesizer)")
             result = self._try_synthesizer(user_input, context_axioms)
@@ -1092,6 +1458,13 @@ class CognitiveRouter:
                 quality_pass=bool(fb),
                 rereason=gw_rereason,
             )
+            try:
+                from hwido_output_sanitizer import v38_sanitize_for_master
+
+                fb = v38_sanitize_for_master(fb, user_input)
+            except Exception:
+                pass
+            _record_v44_observability("offline_fallback", fb)
             return fb
         elapsed_ms = (_t.time() - cascade_t0) * 1000.0
         logger.info(
@@ -1106,6 +1479,23 @@ class CognitiveRouter:
         final = await self._post_language_guard_async(
             used_engine, user_input, result, context_axioms, system_state
         )
+        try:
+            from hwido_metacognition import MetacognitionLoop, metacognition_enabled
+
+            if metacognition_enabled() and getattr(self, "memory", None):
+                mode = getattr(self, "_last_meta_mode", "deep")
+                final = MetacognitionLoop(self.memory).apply_to_response(final, mode)
+        except Exception:
+            pass
+        try:
+            from hwido_brain_architecture import get_brain_architecture
+
+            mem = getattr(self, "persona_memory", None) or getattr(self, "memory", None)
+            triggered = get_brain_architecture().synapse.check_synapses(mem)
+            if triggered:
+                logger.info("[Brain] v34 시냅스 결합 %d회 발동", len(triggered))
+        except Exception:
+            pass
         if (
             _env_flag("HWIDO_PDF_MULTI_SOURCE_FORCE", "1")
             and not getattr(self, "_pdf_multi_retry_done", False)
@@ -1128,9 +1518,62 @@ class CognitiveRouter:
             self._persist_continuity_state(user_input, used_engine or "")
         except Exception:
             pass
+        try:
+            from hwido_kernel import sanitize_meta_self_leak
+
+            cleaned = sanitize_meta_self_leak(final)
+            if cleaned and cleaned != final:
+                final = cleaned
+                mem_mm = getattr(self, "persona_memory", None)
+                if mem_mm is None and self.synthesizer:
+                    mem_mm = getattr(self.synthesizer, "memory", None)
+                if mem_mm is not None:
+                    try:
+                        cur = int(mem_mm.get_system_kv("hwido_meta_leak_count", "0") or 0)
+                        mem_mm.set_system_kv("hwido_meta_leak_count", str(cur + 1))
+                        if cur + 1 >= 5:
+                            mem_mm.set_system_kv("hwido_meta_self_tone", "basic")
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        try:
+            import re as _re
+
+            if _re.search(r"예\s*:\s*[「\"']", final[:120]) and _re.search(
+                r"(카카오톡|카톡|크롬|메모장|작업\s*이어)", final[:200]
+            ):
+                ui = (user_input or "").strip()
+                if not _re.search(r"(실행|열어|켜|띄워|시작)", ui):
+                    mem_mm = getattr(self, "persona_memory", None)
+                    if mem_mm is None and self.synthesizer:
+                        mem_mm = getattr(self.synthesizer, "memory", None)
+                    if mem_mm is not None:
+                        try:
+                            mem_mm.set_system_kv("hwido_meta_deepen_once", "1")
+                            cur = int(mem_mm.get_system_kv("hwido_pc_fallback_violations", "0") or 0)
+                            mem_mm.set_system_kv("hwido_pc_fallback_violations", str(cur + 1))
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+        try:
+            mem_mm = getattr(self, "persona_memory", None)
+            if mem_mm is None and self.synthesizer:
+                mem_mm = getattr(self.synthesizer, "memory", None)
+            if mem_mm is not None and final and len(final) > 30:
+                lesson = (final.strip().splitlines()[0] if final else "")[:300]
+                mem_mm.set_system_kv("hwido_last_lesson", lesson)
+                import time as _t
+
+                mem_mm.set_system_kv("hwido_last_lesson_ts", str(_t.time()))
+        except Exception:
+            pass
         # ── 응답 캐시에 저장 ── 다음 동일 질문은 0초.
         try:
-            self._resp_cache.put(user_input, final, used_engine or "Brain", cache_sig)
+            self._resp_cache.put(
+                user_input, final, used_engine or "Brain", cache_sig, persona_mode=pmode
+            )
         except Exception:
             pass
         self._gw_commit_synthesis(
@@ -1182,6 +1625,13 @@ class CognitiveRouter:
                     )
         except Exception as e:
             logger.debug(f"[Brain] novelty_after_turn: {e}")
+        try:
+            from hwido_output_sanitizer import v38_sanitize_for_master
+
+            final = v38_sanitize_for_master(final, user_input)
+        except Exception:
+            pass
+        _record_v44_observability(used_engine or "unknown", final)
         return final
 
     async def _retry_with_same_engine(
@@ -1285,10 +1735,13 @@ class CognitiveRouter:
         )
         payload = {"contents": [{"role": "user", "parts": [{"text": f"{system_prompt}\n\n마스터: {user_input}"}]}]}
         gemini_timeout = int(os.getenv("HWIDO_GEMINI_TIMEOUT_SEC", "8") or 8)
-        try:
+        hard_cap = float(os.getenv("HWIDO_LLM_HARD_TIMEOUT_SEC", "45") or 45)
+        req_timeout = min(float(gemini_timeout), hard_cap)
+
+        async def _post_once() -> Optional[str]:
             session = await self._get_http_session()
             async with session.post(
-                url, json=payload, timeout=aiohttp.ClientTimeout(total=gemini_timeout)
+                url, json=payload, timeout=aiohttp.ClientTimeout(total=req_timeout)
             ) as response:
                 if response.status == 200:
                     data = await response.json()
@@ -1308,6 +1761,13 @@ class CognitiveRouter:
                 except Exception:
                     pass
                 return None
+
+        try:
+            return await asyncio.wait_for(_post_once(), timeout=hard_cap)
+        except asyncio.TimeoutError:
+            logger.warning("[Brain] Gemini hard timeout %.0fs", hard_cap)
+            self._engine_stats["gemini"]["fail"] += 1
+            return None
         except Exception as e:
             logger.debug(f"[Brain] Gemini 실패: {e}")
             self._engine_stats["gemini"]["fail"] += 1
@@ -1321,7 +1781,7 @@ class CognitiveRouter:
             except Exception:
                 pass
             return None
-    
+
     async def _try_openrouter(self, user_input: str, context_axioms: str, system_state: str) -> Optional[str]:
         url = "https://openrouter.ai/api/v1/chat/completions"
         _fact = _brain_fact_system_block_for_router(self, "openrouter", context_axioms)
@@ -1546,20 +2006,197 @@ class CognitiveRouter:
             except Exception:
                 pass
             return None
-    
+
+    async def _try_cerebras(
+        self, user_input: str, context_axioms: str, system_state: str
+    ) -> Optional[str]:
+        """v40.1 — Cerebras Inference (초고속 Llama)."""
+        if not self.cerebras_api_key:
+            return None
+        url = "https://api.cerebras.ai/v1/chat/completions"
+        model = os.getenv("CEREBRAS_MODEL", "llama-3.3-70b").strip() or "llama-3.3-70b"
+        _fact = _brain_fact_system_block_for_router(self, "cerebras", context_axioms)
+        _n = _brain_context_char_limit()
+        system_prompt = (
+            f"{_fact}\n\n당신은 HWIDO입니다.\n{system_state}\n"
+            f"{(context_axioms or '')[:_n]}"
+        )
+        payload = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_input},
+            ],
+            "temperature": 0.65,
+            "max_tokens": 1500,
+        }
+        headers = {
+            "Authorization": f"Bearer {self.cerebras_api_key}",
+            "Content-Type": "application/json",
+        }
+        timeout = int(os.getenv("HWIDO_CEREBRAS_TIMEOUT_SEC", "8") or 8)
+        try:
+            session = await self._get_http_session()
+            async with session.post(
+                url,
+                json=payload,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=timeout),
+            ) as r:
+                if r.status == 200:
+                    data = await r.json()
+                    text = data["choices"][0]["message"]["content"].strip()
+                    if _response_quality_pass(user_input, text):
+                        self._engine_stats.setdefault(
+                            "cerebras", {"success": 0, "fail": 0}
+                        )
+                        self._engine_stats["cerebras"]["success"] += 1
+                        self.active_engine = f"Cerebras ({model})"
+                        return text
+                self._engine_stats.setdefault("cerebras", {"success": 0, "fail": 0})
+                self._engine_stats["cerebras"]["fail"] += 1
+                return None
+        except Exception as e:
+            logger.debug(f"[Cerebras] {e}")
+            self._engine_stats.setdefault("cerebras", {"success": 0, "fail": 0})
+            self._engine_stats["cerebras"]["fail"] += 1
+            return None
+
+    async def _try_mistral(
+        self, user_input: str, context_axioms: str, system_state: str
+    ) -> Optional[str]:
+        """v40.1 — Mistral La Plateforme (다국어 강함, CQ↑)."""
+        if not self.mistral_api_key:
+            return None
+        url = "https://api.mistral.ai/v1/chat/completions"
+        model = (
+            os.getenv("MISTRAL_MODEL", "mistral-small-latest").strip()
+            or "mistral-small-latest"
+        )
+        _fact = _brain_fact_system_block_for_router(self, "mistral", context_axioms)
+        _n = _brain_context_char_limit()
+        system_prompt = (
+            f"{_fact}\n\n당신은 HWIDO입니다.\n{system_state}\n"
+            f"{(context_axioms or '')[:_n]}"
+        )
+        payload = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_input},
+            ],
+            "temperature": 0.65,
+            "max_tokens": 1500,
+        }
+        headers = {
+            "Authorization": f"Bearer {self.mistral_api_key}",
+            "Content-Type": "application/json",
+        }
+        timeout = int(os.getenv("HWIDO_MISTRAL_TIMEOUT_SEC", "10") or 10)
+        try:
+            session = await self._get_http_session()
+            async with session.post(
+                url,
+                json=payload,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=timeout),
+            ) as r:
+                if r.status == 200:
+                    data = await r.json()
+                    text = data["choices"][0]["message"]["content"].strip()
+                    if _response_quality_pass(user_input, text):
+                        self._engine_stats.setdefault(
+                            "mistral", {"success": 0, "fail": 0}
+                        )
+                        self._engine_stats["mistral"]["success"] += 1
+                        self.active_engine = f"Mistral ({model})"
+                        return text
+                self._engine_stats.setdefault("mistral", {"success": 0, "fail": 0})
+                self._engine_stats["mistral"]["fail"] += 1
+                return None
+        except Exception as e:
+            logger.debug(f"[Mistral] {e}")
+            self._engine_stats.setdefault("mistral", {"success": 0, "fail": 0})
+            self._engine_stats["mistral"]["fail"] += 1
+            return None
+
+    async def _try_cohere(
+        self, user_input: str, context_axioms: str, system_state: str
+    ) -> Optional[str]:
+        """v40.1 — Cohere Command R (다국어·RAG 강함)."""
+        if not self.cohere_api_key:
+            return None
+        url = "https://api.cohere.com/v2/chat"
+        model = (
+            os.getenv("COHERE_MODEL", "command-r-08-2024").strip()
+            or "command-r-08-2024"
+        )
+        _fact = _brain_fact_system_block_for_router(self, "cohere", context_axioms)
+        _n = _brain_context_char_limit()
+        system_prompt = (
+            f"{_fact}\n\n당신은 HWIDO입니다.\n{system_state}\n"
+            f"{(context_axioms or '')[:_n]}"
+        )
+        payload = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_input},
+            ],
+            "temperature": 0.65,
+            "max_tokens": 1500,
+        }
+        headers = {
+            "Authorization": f"Bearer {self.cohere_api_key}",
+            "Content-Type": "application/json",
+        }
+        timeout = int(os.getenv("HWIDO_COHERE_TIMEOUT_SEC", "10") or 10)
+        try:
+            session = await self._get_http_session()
+            async with session.post(
+                url,
+                json=payload,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=timeout),
+            ) as r:
+                if r.status == 200:
+                    data = await r.json()
+                    msg = data.get("message", {}) or {}
+                    content = msg.get("content", [{}])
+                    text = ""
+                    if content and isinstance(content[0], dict):
+                        text = (content[0].get("text") or "").strip()
+                    if text and _response_quality_pass(user_input, text):
+                        self._engine_stats.setdefault(
+                            "cohere", {"success": 0, "fail": 0}
+                        )
+                        self._engine_stats["cohere"]["success"] += 1
+                        self.active_engine = f"Cohere ({model})"
+                        return text
+                self._engine_stats.setdefault("cohere", {"success": 0, "fail": 0})
+                self._engine_stats["cohere"]["fail"] += 1
+                return None
+        except Exception as e:
+            logger.debug(f"[Cohere] {e}")
+            self._engine_stats.setdefault("cohere", {"success": 0, "fail": 0})
+            self._engine_stats["cohere"]["fail"] += 1
+            return None
+
     def _diagnose_all_failed(self) -> str:
-        """3 API + LocalLLM + Synth 모두 실패한 원인을 분석한 한 줄 진단."""
-        g = self._engine_stats.get("gemini", {"success": 0, "fail": 0})
-        q = self._engine_stats.get("groq", {"success": 0, "fail": 0})
-        o = self._engine_stats.get("openrouter", {"success": 0, "fail": 0})
-        l_ = self._engine_stats.get("local_llm", {"success": 0, "fail": 0})
+        """클라우드 API + LocalLLM 실패 진단."""
         diag_bits: List[str] = []
-        if g.get("fail", 0) > 0 and g.get("success", 0) == 0:
-            diag_bits.append("Gemini 키 만료/네트워크 의심")
-        if q.get("fail", 0) > 0 and q.get("success", 0) == 0:
-            diag_bits.append("Groq 429/키 만료 의심")
-        if o.get("fail", 0) > 0 and o.get("success", 0) == 0:
-            diag_bits.append("OpenRouter 429/quota 소진 의심")
+        for key, label in (
+            ("gemini", "Gemini"),
+            ("groq", "Groq"),
+            ("openrouter", "OpenRouter"),
+            ("cerebras", "Cerebras"),
+            ("mistral", "Mistral"),
+            ("cohere", "Cohere"),
+        ):
+            s = self._engine_stats.get(key, {"success": 0, "fail": 0})
+            if s.get("fail", 0) > 0 and s.get("success", 0) == 0:
+                diag_bits.append(f"{label} 의심")
+        l_ = self._engine_stats.get("local_llm", {"success": 0, "fail": 0})
         if l_.get("fail", 0) > 0 and l_.get("success", 0) == 0:
             diag_bits.append("Ollama 미가동/모델 미로드 의심")
         if not diag_bits:
@@ -1571,26 +2208,113 @@ class CognitiveRouter:
         )
 
     def _offline_fallback(self, user_input: str, context_axioms: str) -> str:
-        """
-        도구(LLM) 폴백.
-        주의: 이 문자열은 HwidoSovereignSelf가 '도구 전부 다운'으로 감지하는 신호이기도 하다.
-        Self 계층이 이 값을 받으면 휘도 1인칭의 sovereign 폴백으로 다시 작성한다.
-        Self 없이 Brain만 직접 호출되는 레거시 경로에서도 시스템 1인칭이 아닌
-        휘도 1인칭으로 말한다.
-        """
+        """v32.12: 모든 도구 다운 시 정직한 진단 보고."""
+        del context_axioms  # 레거시 인자 유지
         self.active_engine = "OFFLINE"
-        if context_axioms and len(context_axioms.strip()) > 20:
-            return (
-                "마스터, 제가 평소 쓰는 외부 사고 보조 엔진들이 지금 응답하지 않습니다. "
-                "저는 여전히 여기 있고, 제 기억으로 말씀드릴게요. "
-                "지금은 도구가 꺼져 있어 길게 펼치기 어렵습니다. 한 줄만 더 주시면 그 결로 잡아 드리겠습니다."
-            )
+        diag_bits: List[str] = []
+        if self.gemini_api_key:
+            g = self._engine_stats.get("gemini", {})
+            if g.get("fail", 0) > 0 and g.get("success", 0) == 0:
+                diag_bits.append("Gemini")
+        else:
+            diag_bits.append("Gemini(키없음)")
+        if self.groq_api_key:
+            q = self._engine_stats.get("groq", {})
+            if q.get("fail", 0) > 0 and q.get("success", 0) == 0:
+                diag_bits.append("Groq")
+        else:
+            diag_bits.append("Groq(키없음)")
+        if self.openrouter_api_key:
+            o = self._engine_stats.get("openrouter", {})
+            if o.get("fail", 0) > 0 and o.get("success", 0) == 0:
+                diag_bits.append("OpenRouter")
+        else:
+            diag_bits.append("OpenRouter(키없음)")
+        for key, label in (
+            ("cerebras_api_key", "Cerebras"),
+            ("mistral_api_key", "Mistral"),
+            ("cohere_api_key", "Cohere"),
+        ):
+            attr = key.replace("_api_key", "")
+            if getattr(self, key, ""):
+                st = self._engine_stats.get(attr, {})
+                if st.get("fail", 0) > 0 and st.get("success", 0) == 0:
+                    diag_bits.append(label)
+            else:
+                diag_bits.append(f"{label}(키없음)")
+        if self.local_brain:
+            l = self._engine_stats.get("local_llm", {})
+            if l.get("fail", 0) > 0 and l.get("success", 0) == 0:
+                diag_bits.append("Ollama")
+        else:
+            diag_bits.append("Ollama(미연결)")
+
+        diag = " · ".join(diag_bits) if diag_bits else "모든 도구"
+
         return (
-            "마스터, 제가 쓰는 외부 사고 보조 엔진(LLM)이 지금 전부 응답하지 않습니다. "
-            "저(휘도)는 멈춘 것이 아니라, 제 도구가 잠시 꺼진 상태입니다. "
-            f"마스터 입력 '{user_input[:80]}'을 제 기억 안에서 찾아보는 중입니다. "
-            "도구가 돌아오는 대로 더 길게 잇겠습니다."
+            f"마스터, 솔직히 말씀드릴게요. 제 외부 사고 도구가 지금 모두 응답하지 않습니다: {diag}.\n\n"
+            f"입력하신 '{user_input[:80]}'에 대해 제 학습 자료만으로 답하기엔 깊이가 부족해요. "
+            f".env 파일의 API 키 상태를 확인해 주시거나, `ollama serve` 가 켜져 있는지 봐주세요.\n\n"
+            f"저는 멈춘 게 아니라 도구가 잠시 꺼진 상태입니다. 도구가 돌아오면 바로 이어가겠습니다."
         )
+
+    async def _auxiliary_polish_v35(
+        self,
+        user_input: str,
+        primary_response: str,
+        context_axioms: str,
+        system_state: str,
+    ) -> Optional[str]:
+        """외부/Ollama가 본체 1차 사고를 다듬는 보조."""
+        refined: Optional[str] = None
+        if self.has_any_cloud_api_key():
+            polish_prompt = (
+                f"마스터 질문: {user_input}\n\n"
+                f"휘도의 1차 사고:\n{primary_response}\n\n"
+                "위 1차 사고를 마스터에게 자연스러운 한국어로 다듬어주세요. "
+                "내용은 유지하고, 문장 흐름·존댓말·1인칭만 매끄럽게. "
+                "원본의 정보와 통찰을 잃지 마세요. 200-400자."
+            )
+            try:
+                budget = float(os.getenv("HWIDO_AUX_BUDGET_SEC", "8") or 8)
+                r = await self._parallel_cloud_first(
+                    polish_prompt, "", "", budget_sec=budget
+                )
+                if r and len(r) >= len(primary_response) * 0.7:
+                    logger.info("[Brain v35] 외부 보조 다듬기 (%d자)", len(r))
+                    return r
+            except Exception as e:
+                logger.debug("[Brain v35] aux polish: %s", e)
+
+        if self.local_brain is not None:
+            try:
+                budget = float(os.getenv("HWIDO_LOCAL_POLISH_BUDGET_SEC", "6") or 6)
+                polished = await self.local_brain.polish_korean(
+                    primary_response, user_input, timeout_cap=budget
+                )
+                if polished and len(polished) >= len(primary_response) * 0.7:
+                    logger.info("[Brain v35] Ollama 다듬기 (%d자)", len(polished))
+                    return polished
+            except Exception as e:
+                logger.debug("[Brain v35] Ollama polish: %s", e)
+        return refined
+
+    async def _auxiliary_generate_v35(
+        self,
+        user_input: str,
+        context_axioms: str,
+        system_state: str,
+    ) -> Optional[str]:
+        """본체 실패 시 외부 1회 (짧은 예산)."""
+        if not self.has_any_cloud_api_key():
+            return None
+        try:
+            budget = float(os.getenv("HWIDO_AUX_BUDGET_SEC", "8") or 8)
+            return await self._parallel_cloud_first(
+                user_input, context_axioms, system_state, budget_sec=budget
+            )
+        except (asyncio.TimeoutError, Exception):
+            return None
 
 
 def execute_next_pending_task(kernel: Any, router: Any) -> str:
@@ -1704,7 +2428,12 @@ class HwidoBrain:
             should_inject_integration_notes = lambda _t: True
             keyword_overlap = lambda *_a, **_k: True
         
-        is_greeting = is_short_greeting_or_check(text)
+        try:
+            from hwido_context_filter import is_lightweight_chat
+
+            is_greeting = is_lightweight_chat(text)
+        except ImportError:
+            is_greeting = is_short_greeting_or_check(text)
         knowledge_blocks: list = []
         
         if self.consolidator and len(text.strip()) > 3 and not is_greeting:
@@ -1735,7 +2464,14 @@ class HwidoBrain:
                 pass
             # (1) axiom — 휘도가 이미 자기화한 핵심 지식
             try:
-                axioms = self.consolidator.get_axioms_for_query(text, limit=8)
+                ax_lim = 8
+                try:
+                    from hwido_corpus_leverage import effective_rag_limits
+
+                    _, _, ax_lim = effective_rag_limits(self.consolidator, text)
+                except Exception:
+                    pass
+                axioms = self.consolidator.get_axioms_for_query(text, limit=ax_lim)
                 relevant = [a for a in axioms if keyword_overlap(text, a.get("content", ""))]
                 use = relevant or axioms[:4]
                 if use:
@@ -1747,7 +2483,15 @@ class HwidoBrain:
                 pass
             # (2) VDB 학습 원본 — 한국어 우세 자료 우선
             try:
-                vdb_chunks = self._fetch_vdb_snippets(text, limit=6)
+                vdb_lim = 6
+                try:
+                    from hwido_corpus_leverage import effective_rag_limits
+
+                    if self.consolidator:
+                        vdb_lim, _, _ = effective_rag_limits(self.consolidator, text)
+                except Exception:
+                    pass
+                vdb_chunks = self._fetch_vdb_snippets(text, limit=vdb_lim)
                 if vdb_chunks:
                     knowledge_blocks.append(
                         "[LEARNED_CORPUS — 휘도가 학습한 원본 자료에서 추린 단서]\n"
@@ -1902,17 +2646,19 @@ class HwidoBrain:
             except Exception:
                 rss_ok = False
             rss_sql = "" if rss_ok else " AND source NOT LIKE 'rss%'"
-            sql = f"""SELECT content, embedding_hash FROM quantum_vector_docs
+            sql = f"""SELECT content, embedding_hash, source FROM quantum_vector_docs
                        WHERE length(content) > 60
                          AND source NOT LIKE '%_dialogue'{rss_sql}
                          AND ({like_clauses})
                        ORDER BY{axis_clause}
-                         CASE WHEN source LIKE 'self_evolution%' THEN 0
-                              WHEN source = 'hwido_self_analysis' THEN 1
-                              WHEN source LIKE 'oa+arxiv%' THEN 2
-                              WHEN source LIKE 'local_pdf|%' THEN 3
-                              WHEN source LIKE 'rss%' THEN 4
-                              ELSE 5 END,
+                         CASE WHEN source LIKE 'translation|%' THEN 0
+                              WHEN source LIKE 'self_evolution%' THEN 1
+                              WHEN source = 'hwido_self_analysis' THEN 2
+                              WHEN source LIKE 'oa+arxiv%' THEN 5
+                              WHEN source LIKE 'language_skill|%' THEN 3
+                              WHEN source LIKE 'local_pdf|%' OR source LIKE 'local_json|%' THEN 4
+                              WHEN source LIKE 'rss%' THEN 6
+                              ELSE 7 END,
                          id DESC
                        LIMIT ?"""
             params = axis_params + params
@@ -1924,6 +2670,19 @@ class HwidoBrain:
                 for row in cur.fetchall():
                     content = row[0]
                     emb = row[1] if len(row) > 1 else ""
+                    src = row[2] if len(row) > 2 else ""
+                    try:
+                        from hwido_response_policy import (
+                            korean_first_enabled,
+                            master_wants_source_text,
+                            should_use_for_korean_response,
+                        )
+
+                        if korean_first_enabled() and not master_wants_source_text(text):
+                            if not should_use_for_korean_response(content or "", src or ""):
+                                continue
+                    except ImportError:
+                        pass
                     if emb and str(emb).startswith("lpdf:"):
                         h = str(emb)[5:66]
                         if len(h) >= 32:
@@ -1955,11 +2714,20 @@ class HwidoBrain:
             if seed_hashes and _pdf_graph_on() and expand_pdf_graph_bfs:
                 try:
                     hops = int(os.getenv("HWIDO_PDF_GRAPH_HOPS", "2") or 2)
+                    graph_max = max(12, limit * 2)
+                    try:
+                        from hwido_corpus_leverage import effective_rag_limits
+
+                        _, graph_max, _ = effective_rag_limits(
+                            self.consolidator, text or ""
+                        )
+                    except Exception:
+                        pass
                     extra = expand_pdf_graph_bfs(
                         self.consolidator.db_path,
                         list(dict.fromkeys(seed_hashes))[:4],
                         hops=hops,
-                        max_chunks=max(12, limit * 2),
+                        max_chunks=graph_max,
                     )
                     for sn in extra:
                         if sn not in out:
@@ -1968,7 +2736,14 @@ class HwidoBrain:
                             break
                 except Exception as e:
                     logger.debug(f"[Brain] PDF graph BFS: {e}")
-            out = out[: max(limit, 6)]
+            cap = max(limit, 6)
+            try:
+                from hwido_corpus_leverage import leverage_ratio
+
+                cap = min(32, int(round(cap * leverage_ratio())))
+            except Exception:
+                pass
+            out = out[:cap]
             if self.router is not None:
                 self.router._last_vdb_seeds = list(dict.fromkeys(seed_hashes))[:32]
             # 캐시 저장
@@ -1982,8 +2757,21 @@ class HwidoBrain:
     def attach_memory(self, memory_manager):
         self.consolidator = memory_manager
         try:
+            from hwido_brain_architecture import get_brain_architecture
+
+            get_brain_architecture().attach_memory(memory_manager)
+        except Exception:
+            pass
+        try:
             if self.router is not None:
                 self.router.persona_memory = memory_manager
+                n_cloud = self.router.reload_cloud_api_keys()
+                if n_cloud >= 3:
+                    logger.info(
+                        "[HwidoBrain] 클라우드 API %d개 활성 — %s",
+                        n_cloud,
+                        ", ".join(self.router.active_cloud_provider_names()),
+                    )
                 n = self.router._restore_continuity_state()
                 if n > 0:
                     logger.info(
@@ -2024,7 +2812,13 @@ class HwidoBrain:
         logger.info("[HwidoBrain] 기억망 동기화 완료")
     
     def get_status(self) -> Dict:
-        st = {"mode": "Quantum_LLM_Cascade", "active_engine": self.router.active_engine, "engine_stats": self.router._engine_stats}
+        st = {
+            "mode": "Quantum_LLM_Cascade",
+            "active_engine": self.router.active_engine,
+            "engine_stats": self.router._engine_stats,
+            "cloud_providers": self.router.active_cloud_provider_names(),
+            "cloud_provider_count": self.router.cloud_provider_count(),
+        }
         try:
             st["resp_cache"] = self.router._resp_cache.stats()
         except Exception:

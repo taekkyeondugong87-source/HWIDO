@@ -1,0 +1,38 @@
+{
+  "version": "self-healing-verify",
+  "generated_at": "2026-05-22T11:55:08.001040+00:00",
+  "passed": 6,
+  "total": 6,
+  "checks": [
+    {
+      "name": "HWIDO_SELF_HEALING 활성",
+      "ok": true
+    },
+    {
+      "name": "HWIDO_AUTO_RECOVERY 활성",
+      "ok": true
+    },
+    {
+      "name": "check_cognition_health 실행",
+      "ok": true,
+      "stage": 0,
+      "phi": 0.4513,
+      "surprise": 1.4351,
+      "backend": "(none)",
+      "actions": []
+    },
+    {
+      "name": "judge_and_recover 실행",
+      "ok": true,
+      "signals": 3
+    },
+    {
+      "name": "SelfHealing QTimer 통합",
+      "ok": true
+    },
+    {
+      "name": "judge_and_recover 메인 연동",
+      "ok": true
+    }
+  ]
+}

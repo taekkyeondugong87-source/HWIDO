@@ -1,0 +1,46 @@
+{
+  "ts": "2026-05-20T11:57:45.082420",
+  "dry_run": false,
+  "total": 3,
+  "ok": 3,
+  "fail": 0,
+  "recover_summary": "recovered=3 failed=0",
+  "items": [
+    {
+      "file": "IIT.pdf",
+      "path_key": "fc4fe62ed27b91d7",
+      "chars": 81855,
+      "chunks_before": 0,
+      "chunk_hashes_purged": 0,
+      "inserted": 43,
+      "dup_skipped": 0,
+      "chunks_after": 43,
+      "ok": true,
+      "chunks_added": 43
+    },
+    {
+      "file": "SELFCOMESTOMIND.pdf",
+      "path_key": "3b50da2ff8e69401",
+      "chars": 5486,
+      "chunks_before": 0,
+      "chunk_hashes_purged": 0,
+      "inserted": 3,
+      "dup_skipped": 0,
+      "chunks_after": 3,
+      "ok": true,
+      "chunks_added": 3
+    },
+    {
+      "file": "TaoTeChing.pdf",
+      "path_key": "fc63442ff096cfb2",
+      "chars": 46170,
+      "chunks_before": 0,
+      "chunk_hashes_purged": 0,
+      "inserted": 24,
+      "dup_skipped": 0,
+      "chunks_after": 24,
+      "ok": true,
+      "chunks_added": 24
+    }
+  ]
+}

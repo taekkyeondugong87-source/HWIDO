@@ -1,0 +1,36 @@
+{
+  "version": "v35.0",
+  "generated_at": "2026-05-22T02:28:08.431246+00:00",
+  "passed": 7,
+  "total": 7,
+  "checks": [
+    {
+      "item": "module hwido_cognitive_processor",
+      "ok": true
+    },
+    {
+      "item": "module hwido_brain_v35",
+      "ok": true
+    },
+    {
+      "item": "module hwido_auxiliary_tools",
+      "ok": true
+    },
+    {
+      "item": "v35 enabled default",
+      "ok": true
+    },
+    {
+      "item": "NeuralDataFlow",
+      "ok": true
+    },
+    {
+      "item": "Ollama polish_korean",
+      "ok": true
+    },
+    {
+      "item": "Brain v35 cascade hooks",
+      "ok": true
+    }
+  ]
+}

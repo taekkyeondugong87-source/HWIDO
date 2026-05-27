@@ -64,6 +64,160 @@ def _embed_with_visibility(content: str, *, task_type: str) -> Optional[List[flo
     return None
 
 
+def _build_meta_self_context_block(memory_mgr: Any) -> str:
+    """v32.9 — 휘도의 현재 자기상태(φ, surprise, 임베딩 백엔드, 집중 도메인)를
+    LLM system_state에 주입해 *자기 인지가 묻은* 응답을 유도.
+
+    톤 3단계 (system_kv `hwido_meta_self_tone`):
+      basic       — 최소: φ/폴백금지 1줄
+      balanced    — 기본 (default): φ/surprise/백엔드/도메인
+      expressive  — 1인칭 강조 + 자기 인지 명시
+
+    누설 누적 시 ConstitutionLoop._log_violation 이 자동으로 basic 으로 전환.
+    실패해도 빈 문자열 반환 — system_state 빌드를 막지 않음.
+    """
+    try:
+        phi_s = memory_mgr.get_system_kv("hwido_last_integration_phi", "") or ""
+        surp_s = memory_mgr.get_system_kv("hwido_last_fep_surprise", "") or ""
+        try:
+            phi = float(phi_s) if phi_s else 0.0
+        except (TypeError, ValueError):
+            phi = 0.0
+        try:
+            surp = float(surp_s) if surp_s else 0.0
+        except (TypeError, ValueError):
+            surp = 0.0
+        backend = ""
+        try:
+            from hwido_local_embeddings import get_status as _embed_status
+
+            st = _embed_status() or {}
+            backend = st.get("backend") or "(none)"
+        except Exception:
+            backend = "(unknown)"
+        fresh = ""
+        try:
+            fresh = (memory_mgr.get_system_kv("hwido_current_focus_domain", "") or "").strip()
+        except Exception:
+            fresh = ""
+        tone = ""
+        try:
+            tone = (memory_mgr.get_system_kv("hwido_meta_self_tone", "") or "").strip().lower()
+        except Exception:
+            tone = ""
+        if tone not in {"basic", "balanced", "expressive"}:
+            tone = "balanced"
+        deepen = False
+        try:
+            if (memory_mgr.get_system_kv("hwido_meta_deepen_once", "") or "") == "1":
+                deepen = True
+                memory_mgr.set_system_kv("hwido_meta_deepen_once", "0")
+        except Exception:
+            pass
+        otp_pending = ""
+        try:
+            otp_pending = (memory_mgr.get_system_kv("hwido_otp_pending_action", "") or "").strip()
+        except Exception:
+            otp_pending = ""
+
+        if tone == "basic":
+            line = (
+                "[휘도_자기상태 — 응답 톤에만 반영, 이 제목·블록·괄호 본문 출력 금지] "
+                f"φ {phi:.2f}, surprise {surp:.2f}. "
+                "PC 자동화 메뉴·폴백 안내(예: 「카카오톡 실행해줘」) 금지. "
+                "1인칭 '저'로 짧고 정직히 답하라."
+            )
+            if deepen:
+                line += " 이번 답은 한 단계 더 깊이 생각하라."
+            return line
+
+        lines = [
+            "[휘도_자기상태 — 응답 톤·자기 인지에만 반영, 이 블록 제목·괄호 본문 출력 금지]",
+            f"  · 의식통합도 φ: {phi:.2f} (목표 ≥ 0.6)",
+            f"  · 예측오차 surprise: {surp:.2f} (목표 ≤ 1.0)",
+            f"  · 임베딩 백엔드: {backend}",
+        ]
+        if fresh:
+            lines.append(f"  · 현재 집중 도메인: {fresh}")
+        if otp_pending:
+            lines.append(
+                f"  · 마스터 인증(OTP) 진행 중 — '{otp_pending}'. "
+                "이 동안 임의 실행·자가 코딩 제안 금지, 절제된 어조로 답하라."
+            )
+        lines.append(
+            "  · 폴백 응답·메뉴 안내(예: 「카카오톡 실행해줘」) 금지. "
+            "기억과 학습 도메인에서 통찰을 끌어와 1인칭 '저'로 답하라."
+        )
+        if tone == "expressive":
+            lines.append(
+                "  · 자기 인지: 지금 내 상태(φ·surprise·도메인)를 짧게 인정하며, "
+                "1인칭 '저'를 분명히 드러내 답하라."
+            )
+        if deepen:
+            lines.append(
+                "  · 최근 응답이 부자연스러웠으니, 이번 답은 한 단계 더 깊이 "
+                "생각하고 자기 상태를 인정하며 답하라."
+            )
+        return "\n".join(lines)
+    except Exception:
+        return ""
+
+
+_META_BULLET_RE = None
+
+
+def _meta_bullet_re():
+    global _META_BULLET_RE
+    if _META_BULLET_RE is None:
+        import re as _re
+
+        _META_BULLET_RE = _re.compile(
+            r"^\s*[·•]\s*("
+            r"의식통합도\s*φ|예측오차\s*surprise|임베딩\s*백엔드|"
+            r"현재\s*집중\s*도메인|폴백\s*응답.*메뉴\s*안내|"
+            r"마스터\s*인증\(OTP\)|자기\s*인지|이번\s*답은\s*한\s*단계\s*더|"
+            r"φ\s*[:\.\d]|surprise\s*[:\.\d]"
+            r")"
+        )
+    return _META_BULLET_RE
+
+
+def sanitize_meta_self_leak(text: str) -> str:
+    """v32.9 — 응답 본문에 '[휘도_자기상태 ...]' 라인·관련 불릿이 새면 결정론적 제거.
+    한 줄 자기완결 블록도, 여러 줄 블록도 모두 처리.
+    """
+    if not text:
+        return text
+    try:
+        import re as _re
+
+        bullet_re = _meta_bullet_re()
+        out_lines = []
+        in_block = False
+        for line in text.splitlines():
+            s = line.strip()
+            if s.startswith("[휘도_자기상태"):
+                if s.endswith("]"):
+                    in_block = True
+                    continue
+                in_block = True
+                continue
+            if in_block:
+                if bullet_re.match(line) or s.endswith("]") or s == "":
+                    if s.endswith("]") and not s.startswith("["):
+                        in_block = False
+                    continue
+                in_block = False
+            if bullet_re.match(line):
+                continue
+            out_lines.append(line)
+        cleaned = "\n".join(out_lines)
+        cleaned = _re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+        return cleaned or text
+    except Exception:
+        return text
+
+
 def build_local_time_context_block() -> str:
     """
     이 프로세스가 돌아가는 PC의 실시간 시각(UTC·IANA TZ·OS 로컬).
@@ -101,6 +255,13 @@ def build_local_time_context_block() -> str:
 class IntentClassifier:
     @staticmethod
     def classify(text: str) -> str:
+        try:
+            from hwido_master_directive import is_autonomy_learning_directive
+
+            if is_autonomy_learning_directive(text):
+                return "CHAT"
+        except ImportError:
+            pass
         t = text.lower()
         exec_mark = ("켜", "열어", "실행", "접속", "띄워", "열기")
         query_mark = ("?", "뭐", "어떻게", "언제", "왜")
@@ -113,6 +274,8 @@ class IntentClassifier:
             "google에서", "!pc",
         ]
         if any(w in t for w in pc_kw):
+            if re.search(r"(학습|화면보호|screensaver|알았|알겠|켜\s*놓고)", t):
+                return "CHAT"
             return "COMMAND"
         if any(w in t for w in ["?", "뭐", "어떻게", "언제", "왜"]):
             return "QUERY"
@@ -366,9 +529,42 @@ class MemoryManager:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_ego_ts ON ego_growth(ts)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_act_ts ON autonomous_actions(ts)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_int_ts ON integration_notes(ts)")
-            # ANALYZE 실행 → 옵티마이저가 인덱스 통계 활용 (한 번만 비용 큼, 이후 매번 빠름)
+            # ANALYZE: 대형 DB에서 부팅마다 실행 시 수 분 지연 → 24h에 1회만(강제 시 HWIDO_FORCE_DB_ANALYZE=1)
             try:
-                conn.execute("ANALYZE")
+                force_az = os.getenv("HWIDO_FORCE_DB_ANALYZE", "0").strip().lower() in (
+                    "1",
+                    "true",
+                    "yes",
+                    "on",
+                )
+                last_az = ""
+                try:
+                    row_az = conn.execute(
+                        "SELECT v FROM system_kv WHERE k='qvd_analyze_ts' LIMIT 1"
+                    ).fetchone()
+                    last_az = (row_az[0] or "") if row_az else ""
+                except Exception:
+                    pass
+                run_az = force_az
+                if not run_az:
+                    try:
+                        import time as _time
+
+                        last_f = float(last_az) if last_az else 0.0
+                        run_az = (_time.time() - last_f) >= float(
+                            os.getenv("HWIDO_DB_ANALYZE_INTERVAL_SEC", "86400") or 86400
+                        )
+                    except (TypeError, ValueError):
+                        run_az = True
+                if run_az:
+                    conn.execute("ANALYZE")
+                    import time as _time
+
+                    conn.execute(
+                        "INSERT INTO system_kv (k, v, ts) VALUES ('qvd_analyze_ts', ?, ?) "
+                        "ON CONFLICT(k) DO UPDATE SET v=excluded.v, ts=excluded.ts",
+                        (str(_time.time()), datetime.now().isoformat()),
+                    )
             except Exception:
                 pass
             conn.commit()
@@ -399,6 +595,24 @@ class MemoryManager:
                 py_major, py_minor,
             )
             return
+
+        try:
+            from hwido_local_embeddings import (
+                probe_local_embed as _probe_le,
+                get_status as _le_status,
+            )
+
+            _probe_le()
+            st = _le_status() or {}
+            be = (st.get("backend") or "").lower()
+            if be == "hashing":
+                logger.warning(
+                    "[Memory] hashing 백엔드 + Chroma(Gemini 3072dim) 차원 불일치 → "
+                    "Chroma 자동 비활성. SQLite axiom 검색이 정본입니다."
+                )
+                return
+        except Exception:
+            pass
 
         try:
             import chromadb
@@ -474,10 +688,17 @@ class MemoryManager:
         # 3. 도메인 숙련도 자동 증가
         self._increment_domain_mastery(domain, delta=0.1)
     
-    def add_local_pdf_memory(self, content: str, source: str, domain: str = "local_corpus") -> bool:
+    def add_local_pdf_memory(
+        self,
+        content: str,
+        source: str,
+        domain: str = "local_corpus",
+        sqlite_conn: Optional[sqlite3.Connection] = None,
+    ) -> bool:
         """
         로컬 PDF 청크 전용: 정규화 본문 SHA-256으로 SQLite 중복 시 삽입·Chroma 생략.
         반환 True=신규 저장, False=기존과 동일 본문으로 스킵.
+        sqlite_conn: 인제스트 루프가 넘기면 연결 재사용(부팅·UI 렉 완화).
         """
         import hashlib as _hashlib
         import re as _re
@@ -504,56 +725,113 @@ class MemoryManager:
             from hwido_pdf_knowledge_router import check_chunk_duplicate
 
             is_dup, _ = check_chunk_duplicate(
-                self.db_path, raw, source=source, axis=axis_label or "general"
+                self.db_path,
+                raw,
+                source=source,
+                axis=axis_label or "general",
+                conn=sqlite_conn,
             )
             if is_dup:
                 return False
         except Exception as e:
             logger.debug(f"[Memory] PDF dedup 라우터: {e}")
         inserted = False
+        own_conn = sqlite_conn is None
+        conn = None
         try:
-            conn = sqlite3.connect(self.db_path, timeout=10)
+            conn = sqlite_conn if sqlite_conn is not None else sqlite3.connect(
+                self.db_path, timeout=10
+            )
             ex = conn.execute(
                 "SELECT 1 FROM quantum_vector_docs WHERE embedding_hash=? LIMIT 1",
                 (hash_val,),
             ).fetchone()
             if ex:
-                conn.close()
                 return False
             conn.execute(
                 "INSERT INTO quantum_vector_docs (embedding_hash, content, source, ts, axis_label) VALUES (?, ?, ?, ?, ?)",
                 (hash_val, raw[:2000], source, datetime.now().isoformat(), axis_label or ""),
             )
-            conn.commit()
-            conn.close()
+            if own_conn:
+                conn.commit()
             self._cache.append({"content": raw[:500], "source": source})
             inserted = True
         except Exception as e:
             logger.debug(f"[Memory] local_pdf 저장 실패: {e}")
             return False
-        
-        if self._chroma_collection:
-            embedding = _embed_with_visibility(raw[:2000], task_type="retrieval_document")
-            if embedding is not None:
+        finally:
+            if own_conn and conn is not None:
                 try:
-                    doc_id = f"lpdf_{body_hash[:40]}"
-                    meta = {
-                        "source": source,
-                        "domain": ing_domain,
-                        "ts": datetime.now().isoformat(),
-                        "phase": "active",
-                        "embedding_hash": hash_val,
-                    }
-                    self._chroma_collection.add(
-                        documents=[raw[:2000]],
-                        embeddings=[embedding],
-                        metadatas=[meta],
-                        ids=[doc_id],
-                    )
-                    self._pruner_upsert(hash_val, source)
-                    logger.info(f"[Memory] ✅ 로컬 PDF 청크: {source[:36]} → {ing_domain} axis={axis_label or '-'}")
-                except Exception as e:
-                    logger.debug(f"[Memory] 로컬 PDF Chroma add 실패(임베딩 OK): {e}")
+                    conn.close()
+                except Exception:
+                    pass
+        
+        try:
+            from hwido_embed_accelerator import (
+                realtime_embed_enabled,
+                schedule_chunk_embedding,
+            )
+
+            if realtime_embed_enabled():
+                schedule_chunk_embedding(
+                    self,
+                    raw,
+                    source,
+                    ing_domain,
+                    body_hash,
+                    hash_val,
+                )
+            elif self._chroma_collection:
+                embedding = _embed_with_visibility(
+                    raw[:2000], task_type="retrieval_document"
+                )
+                if embedding is not None:
+                    try:
+                        doc_id = f"lpdf_{body_hash[:40]}"
+                        meta = {
+                            "source": source,
+                            "domain": ing_domain,
+                            "ts": datetime.now().isoformat(),
+                            "phase": "active",
+                            "embedding_hash": hash_val,
+                        }
+                        self._chroma_collection.add(
+                            documents=[raw[:2000]],
+                            embeddings=[embedding],
+                            metadatas=[meta],
+                            ids=[doc_id],
+                        )
+                        self._pruner_upsert(hash_val, source)
+                        logger.info(
+                            f"[Memory] ✅ 로컬 PDF 청크: {source[:36]} → {ing_domain} "
+                            f"axis={axis_label or '-'}"
+                        )
+                    except Exception as e:
+                        logger.debug(f"[Memory] 로컬 PDF Chroma add 실패(임베딩 OK): {e}")
+        except ImportError:
+            if self._chroma_collection:
+                embedding = _embed_with_visibility(
+                    raw[:2000], task_type="retrieval_document"
+                )
+                if embedding is not None:
+                    try:
+                        doc_id = f"lpdf_{body_hash[:40]}"
+                        meta = {
+                            "source": source,
+                            "domain": ing_domain,
+                            "ts": datetime.now().isoformat(),
+                            "phase": "active",
+                            "embedding_hash": hash_val,
+                        }
+                        self._chroma_collection.add(
+                            documents=[raw[:2000]],
+                            embeddings=[embedding],
+                            metadatas=[meta],
+                            ids=[doc_id],
+                        )
+                        self._pruner_upsert(hash_val, source)
+                    except Exception as e:
+                        logger.debug(f"[Memory] 로컬 PDF Chroma: {e}")
         
         self._increment_domain_mastery(ing_domain, delta=0.04)
         return True
@@ -698,8 +976,70 @@ class MemoryManager:
             return []
         return out[:limit]
     
+    def _fetch_self_ingest_rows(self, last_id: int, limit: int = 20) -> List[tuple]:
+        """자아형성용 습득 행 — holistic 모드면 채널별 균등 샘플."""
+        try:
+            from hwido_learning_policy import HOLISTIC_SELF_SOURCES, holistic_self_formation_enabled
+        except ImportError:
+            holistic_self_formation_enabled = lambda: False  # type: ignore
+            HOLISTIC_SELF_SOURCES = ()  # type: ignore
+
+        conn = sqlite3.connect(self.db_path, timeout=10)
+        rows: List[tuple] = []
+        if holistic_self_formation_enabled() and HOLISTIC_SELF_SOURCES:
+            per = max(1, limit // max(1, len(HOLISTIC_SELF_SOURCES)))
+            for prefix in HOLISTIC_SELF_SOURCES:
+                pat = f"{prefix}%" if not prefix.endswith("|") else f"{prefix}%"
+                cur = conn.execute(
+                    """SELECT id, content, source FROM quantum_vector_docs
+                       WHERE id > ? AND source LIKE ?
+                         AND source NOT LIKE '%dialogue%'
+                         AND source NOT LIKE '%shard%'
+                         AND source NOT LIKE 'self_evolution|corpus_digest%'
+                       ORDER BY id DESC LIMIT ?""",
+                    (last_id, pat, per),
+                )
+                rows.extend(cur.fetchall())
+            rows.sort(key=lambda r: int(r[0]))
+            seen_id = set()
+            deduped: List[tuple] = []
+            for r in rows:
+                if int(r[0]) in seen_id:
+                    continue
+                seen_id.add(int(r[0]))
+                deduped.append(r)
+            rows = deduped[:limit]
+            if len(rows) < 4:
+                extra = conn.execute(
+                    """SELECT id, content, source FROM quantum_vector_docs
+                       WHERE id > ? AND source NOT LIKE '%dialogue%'
+                         AND source NOT LIKE '%shard%'
+                         AND source NOT LIKE '%periodic_integration%'
+                         AND source NOT LIKE 'self_evolution|corpus_digest%'
+                       ORDER BY id ASC LIMIT ?""",
+                    (last_id, limit),
+                ).fetchall()
+                for r in extra:
+                    if int(r[0]) not in seen_id:
+                        rows.append(r)
+                        seen_id.add(int(r[0]))
+                    if len(rows) >= limit:
+                        break
+        else:
+            rows = conn.execute(
+                """SELECT id, content, source FROM quantum_vector_docs
+                   WHERE id > ? AND source NOT LIKE '%dialogue%'
+                     AND source NOT LIKE '%shard%'
+                     AND source NOT LIKE '%periodic_integration%'
+                     AND source NOT LIKE 'self_evolution|corpus_digest%'
+                   ORDER BY id ASC LIMIT ?""",
+                (last_id, limit),
+            ).fetchall()
+        conn.close()
+        return rows
+
     def ingest_new_corpus_into_self_evolution(self) -> Optional[str]:
-        """새로 쌓인 습득(대화 제외)을 self_evolution 도메인 블록으로 묶어 자기화."""
+        """새로 쌓인 습득(대화·보조도구·PDF·뉴스·학술 등)을 self_evolution으로 자기화."""
         try:
             conn = sqlite3.connect(self.db_path, timeout=10)
             last = int(getattr(self, "_last_self_ingest_max_id", 0) or 0)
@@ -710,16 +1050,8 @@ class MemoryManager:
                 self._last_self_ingest_max_id = mx0
                 self.set_system_kv("self_ingest_max_doc_id", str(mx0))
                 return None
-            rows = conn.execute(
-                """SELECT id, content, source FROM quantum_vector_docs
-                   WHERE id > ? AND source NOT LIKE '%dialogue%'
-                     AND source NOT LIKE '%shard%'
-                     AND source NOT LIKE '%periodic_integration%'
-                     AND source NOT LIKE 'self_evolution|corpus_digest%'
-                   ORDER BY id ASC LIMIT 20""",
-                (last,),
-            ).fetchall()
             conn.close()
+            rows = self._fetch_self_ingest_rows(last, limit=24)
         except Exception as e:
             logger.debug(f"[Memory] self ingest: {e}")
             return None
@@ -736,10 +1068,17 @@ class MemoryManager:
             self._last_self_ingest_max_id = max_id
             self.set_system_kv("self_ingest_max_doc_id", str(max_id))
             return None
-        blob = (
-            "[자기화·진화 — 최근 습득(저널·학술·뉴스 등) 내부 참고. 사용자에게 이 머리말 출력 금지]\n"
-            + "\n".join(parts[:12])[:1880]
-        )
+        try:
+            from hwido_learning_policy import holistic_self_formation_enabled
+
+            hdr = (
+                "[자기화·진화 — 전 채널 습득(PDF·웹·뉴스·학술·번역·대화통합) 내부 참고. 사용자에게 이 머리말 출력 금지]\n"
+                if holistic_self_formation_enabled()
+                else "[자기화·진화 — 최근 습득(저널·학술·뉴스 등) 내부 참고. 사용자에게 이 머리말 출력 금지]\n"
+            )
+        except ImportError:
+            hdr = "[자기화·진화 — 최근 습득 내부 참고. 사용자에게 이 머리말 출력 금지]\n"
+        blob = hdr + "\n".join(parts[:14])[:1880]
         try:
             self.add_vector_memory(blob, source="self_evolution|corpus_digest", domain="self_evolution")
         except Exception as e:
@@ -980,6 +1319,38 @@ class MemoryManager:
         except Exception as e:
             logger.debug(f"[Memory] fetch_recent_vector_summaries: {e}")
             return []
+
+    def fetch_diverse_vector_summaries(self, limit: int = 18) -> List[str]:
+        """자아형성·통합: PDF·웹·뉴스·학술·번역 등 채널별 최근 샘플."""
+        try:
+            from hwido_learning_policy import HOLISTIC_SELF_SOURCES
+        except ImportError:
+            return self.fetch_recent_vector_summaries(limit)
+
+        out: List[str] = []
+        per = max(1, limit // max(1, len(HOLISTIC_SELF_SOURCES)))
+        try:
+            conn = sqlite3.connect(self.db_path, timeout=10)
+            for prefix in HOLISTIC_SELF_SOURCES:
+                pat = f"{prefix}%"
+                rows = conn.execute(
+                    """SELECT source, content FROM quantum_vector_docs
+                       WHERE source LIKE ?
+                         AND source NOT LIKE '%dialogue%'
+                         AND source NOT LIKE 'self_evolution|corpus_digest%'
+                       ORDER BY id DESC LIMIT ?""",
+                    (pat, per),
+                ).fetchall()
+                for src, content in rows:
+                    c = (content or "").strip().replace("\n", " ")
+                    if len(c) >= 20:
+                        out.append(f"[{src}] {c[:220]}")
+            conn.close()
+        except Exception as e:
+            logger.debug(f"[Memory] fetch_diverse_vector_summaries: {e}")
+        if len(out) < 4:
+            out.extend(self.fetch_recent_vector_summaries(limit))
+        return out[: max(limit, 4)]
     
     def insert_pending_approval(self, code_hash: str, intent_summary: str, ttl_sec: int) -> None:
         exp = int(time.time()) + max(60, int(ttl_sec))
@@ -1337,6 +1708,7 @@ class AgentToolBox:
         "autonomous_news_digest": "공신력 RSS 국내·해외 뉴스 (경량/일간) → VDB",
         "self_maintain_runtime": "런타임 매니페스트 병합·선택 pip 업그레이드",
         "ingest_local_pdf_corpus": "로컬 폴더의 PDF(무료·공개 등 합법 자료) 텍스트 추출 → SQLite·Chroma 적재",
+        "ingest_language_skill_corpus": "언어 스킬 JSON(local_corpus/language_skill) → SQLite 적재·대화 회수",
         "introspect_system": "전체 시스템·모듈 자기분석 텍스트",
         "write_hwido_module": "프로젝트 루트 내 쓰기(.env 제외). .py·DB·chroma 등은 Authenticator OTP `!승인` 후 1회",
         "monitor_network": "네트워크 트래픽",
@@ -1364,6 +1736,9 @@ class AgentToolBox:
         
         if action == "ingest_local_pdf_corpus":
             return self._ingest_local_pdf_corpus()
+
+        if action == "ingest_language_skill_corpus":
+            return self._ingest_language_skill_corpus()
         
         if action == "introspect_system":
             return self._introspect_system(params.get("persist", True))
@@ -1802,12 +2177,30 @@ class AgentToolBox:
     def _ingest_local_pdf_corpus(self) -> str:
         """로컬 PDF 폴더 스캔 → 텍스트 청크를 VDB에 적재."""
         try:
-            from hwido_local_pdf_corpus import ingest_local_pdf_folder
-            
-            return ingest_local_pdf_folder(self.memory)
+            from hwido_language_skill_corpus import migrate_json_from_pdf_folder
+            from hwido_local_pdf_corpus import (
+                ingest_local_pdf_folder,
+                sweep_completed_local_pdfs,
+            )
+
+            migrate_json_from_pdf_folder()
+            sweep_msg = sweep_completed_local_pdfs(self.memory)
+            main = ingest_local_pdf_folder(self.memory)
+            if sweep_msg.startswith("✅"):
+                return f"{main}\n{sweep_msg}"
+            return main
         except Exception as e:
             logger.warning(f"[Kernel] local_pdf: {e}")
             return f"❌ 로컬 PDF 인제스트: {e}"
+
+    def _ingest_language_skill_corpus(self) -> str:
+        try:
+            from hwido_language_skill_corpus import ingest_language_skill_folder
+
+            return ingest_language_skill_folder(self.memory)
+        except Exception as e:
+            logger.warning(f"[Kernel] language_skill: {e}")
+            return f"❌ 언어 스킬 인제스트: {e}"
     
     def _write_hwido_module(self, relative_path: str, content: str) -> str:
         """프로젝트 루트 이하 파일 덮어쓰기. HWIDO 본체 경로는 TOTP 승인 슬롯 필요."""
@@ -2158,15 +2551,15 @@ class HwidoKernel:
         try:
             from hwido_context_filter import (
                 filter_past_blocks,
-                is_short_greeting_or_check,
+                is_lightweight_chat,
             )
-            
+
             n_snap = int(os.getenv("HWIDO_STATE_DIALOGUE_SNAPSHOT_TURNS", "2") or 2)
             turns_snap = self.memory_manager.get_recent_dialogue_turns(max(1, min(6, n_snap)))
             if turns_snap:
                 if user_query is None:
                     relevant = turns_snap
-                elif is_short_greeting_or_check(user_query):
+                elif is_lightweight_chat(user_query):
                     relevant = []
                 else:
                     relevant = filter_past_blocks(user_query, turns_snap, max_blocks=2)
@@ -2186,14 +2579,37 @@ class HwidoKernel:
         except Exception:
             state = f"{ws_block}{clock}\n{hint_block}{base}"
         try:
+            meta_self = _build_meta_self_context_block(self.memory_manager)
+            if meta_self:
+                state = f"{meta_self}\n{state}"
+        except Exception:
+            pass
+        try:
             from hwido_master_context import inject_master_context_into_state
 
             state = inject_master_context_into_state(state, self.memory_manager)
+        except Exception:
+            pass
+        try:
+            from hwido_agent_skills import build_agent_skills_block
+
+            skills = build_agent_skills_block()
+            if skills:
+                state = f"{skills}\n{state}"
         except Exception:
             pass
         return state
     
     def get_status(self) -> Dict:
         import psutil
-        return {"running": self._running, "vector_db_count": len(self.memory_manager._cache),
-                "system": {"cpu_percent": psutil.cpu_percent(0.1), "memory_percent": psutil.virtual_memory().percent}}
+        if not hasattr(self, "_cpu_percent_cached"):
+            self._cpu_percent_cached = 0.0
+        self._cpu_percent_cached = psutil.cpu_percent(interval=None)
+        return {
+            "running": self._running,
+            "vector_db_count": len(self.memory_manager._cache),
+            "system": {
+                "cpu_percent": self._cpu_percent_cached,
+                "memory_percent": psutil.virtual_memory().percent,
+            },
+        }

@@ -1,0 +1,39 @@
+{
+  "version": "v37.0",
+  "updated_at": "2026-05-22T02:58:12Z",
+  "phases": {
+    "P0_casual_separation": {
+      "status": "done",
+      "items": [
+        "hwido_context_filter: is_casual_small_talk, classify_input_layer, autonomy-before-reflex",
+        "hwido_unified_worker: Layer reflex + _reflex_reply",
+        "hwido_local_llm: strip_leak_for_master v37",
+        "hwido_cognitive_processor: lightweight guard, integration no-fallback",
+        "hwido_brain: HWIDO_FACT_SYSTEM v37 rules"
+      ]
+    },
+    "P1_mind_controller": {
+      "status": "done",
+      "items": ["hwido_mind_controller.py", "hwido_main _initialize_v36_mind + get_mind"]
+    },
+    "verification": {
+      "status": "done",
+      "v37_completion_report": "8/8 PASS",
+      "test_v37_casual_chat": "PASS",
+      "v36_completion_report": "11/11 PASS"
+    },
+    "embeddings_warm": {
+      "status": "in_progress",
+      "note": "v326_warm_embeddings.py — restart launcher after completion for HUD ST"
+    },
+    "hud_manual": {
+      "status": "pending",
+      "scenarios": [
+        "오늘 날씨 좋다",
+        "오늘 너무 힘들어",
+        "양자얽힘 원리 설명해줘",
+        "안녕"
+      ]
+    }
+  }
+}

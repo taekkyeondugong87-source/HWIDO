@@ -1,0 +1,40 @@
+{
+  "version": "v40.0",
+  "generated_at": "2026-05-22T08:21:28.792896+00:00",
+  "overall": "PASS",
+  "high_count": 0,
+  "medium_count": 1,
+  "info_count": 5,
+  "findings": [
+    {
+      "level": "MEDIUM",
+      "item": "TOTP secret in .env plaintext - OS keyring recommended",
+      "fix": "HWIDO_TOTP_KEK_PROVIDER=keyring + OS storage"
+    },
+    {
+      "level": "INFO",
+      "item": "AutoRestart debounce >=2.2s - infinite restart guard OK",
+      "fix": "maintain"
+    },
+    {
+      "level": "INFO",
+      "item": "self-modify uses runtime_override only - no direct .env edit OK",
+      "fix": "maintain"
+    },
+    {
+      "level": "INFO",
+      "item": "external access request Discord alert OK",
+      "fix": "maintain"
+    },
+    {
+      "level": "INFO",
+      "item": "OutputSanitizer multi-stage gate active",
+      "fix": "maintain"
+    },
+    {
+      "level": "INFO",
+      "item": "backups/ exists - do not share externally",
+      "fix": "ensure backups/ in .gitignore"
+    }
+  ]
+}

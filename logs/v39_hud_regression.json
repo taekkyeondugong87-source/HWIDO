@@ -1,0 +1,76 @@
+{
+  "version": "v39_hud_7item",
+  "generated_at": "2026-05-22T08:14:54.530739+00:00",
+  "mode": "headless_worker_path",
+  "note": "V1은 캐시 읽기 시뮬. 실제 Qt 입력 렉은 HUD 수동 확인 권장.",
+  "passed": 7,
+  "total": 7,
+  "cases": [
+    {
+      "id": "V1",
+      "prompt": "(입력 연타 시뮬: 캐시 읽기 200회)",
+      "ok": true,
+      "detail": "평균 0.000ms/회 (목표 ≤5ms)",
+      "response_preview": "",
+      "elapsed_ms": 0.0,
+      "metrics": {
+        "avg_ms": 0.0002770000082819024,
+        "iterations": 200
+      }
+    },
+    {
+      "id": "V2",
+      "prompt": "금전적으로 어려워",
+      "ok": true,
+      "detail": "layer=reflex len=33 forbidden=[] 72ms",
+      "response_preview": "마스터, 돈 문제는 마음까지 무겁게 만들죠. 옆에 있을게요.",
+      "elapsed_ms": 71.87259999955131,
+      "metrics": null
+    },
+    {
+      "id": "V3",
+      "prompt": "오늘 날씨 좋다",
+      "ok": true,
+      "detail": "layer=reflex len=33 0ms",
+      "response_preview": "마스터, 정말 좋은 날이네요. 이런 날엔 마음도 가벼워지죠.",
+      "elapsed_ms": 0.29489999906218145,
+      "metrics": null
+    },
+    {
+      "id": "V5",
+      "prompt": "내 지수 보여줘",
+      "ok": true,
+      "detail": "intent=quotient_query 123ms",
+      "response_preview": "🧠 [휘도 6대 지수 현황] · IQ (인지) : 127.7 ████████████ · EQ (감정) : 106.0 ██████████ · AQ (역경) : 147.4 ██████████████ · CQ (문화) : 140.0 ██████████████ · MQ (메타인지): 112.6 ███████████ · FQ (금융) : 142.8 █████████",
+      "elapsed_ms": 123.07500000133587,
+      "metrics": null
+    },
+    {
+      "id": "V4",
+      "prompt": "양자얽힘 설명해줘",
+      "ok": true,
+      "detail": "layer=reasoning critical=none len=419 forbidden=[] 11289ms",
+      "response_preview": "양자얽힘은 양자역학에서 두 개 이상의 입자 사이에 발생하는 특이한 현상입니다. 두 개의 입자가 양자얽힘에 의해 연결되면, 하나의 입자 상태가 변할 때 다른 입자의 상태도 즉시 영향을 받습니다. 이것은 두 입자가 서로 매우 가까이 있거나 멀리 떨어져 있어도 일어날 수 있습니다. 예를 들어, 두 개의 전자가 양자얽힘에 의해 연결되어 있다면, 하나의 전자의 스핀",
+      "elapsed_ms": 11289.24569999981,
+      "metrics": null
+    },
+    {
+      "id": "V6",
+      "prompt": "로컬 pdf 아직 학습 중이야? 몇 개 남았어?",
+      "ok": true,
+      "detail": "fastpass=True 35ms",
+      "response_preview": "마스터, 네 — 아직 흡수 중이에요. 폴더에 PDF 19권이 남아 있고, 제 안에는 이미 3,575개 청크가 들어왔어요. 자율 주기마다 최대 4권·64청크씩 흡수하니까, 남은 분량은 대략 57~114분이면 끝날 것 같아요. 흡수가 끝난 PDF는 폴더에서 자동으로 비워지니까 그대로 두셔도 돼요.",
+      "elapsed_ms": 35.15979999974661,
+      "metrics": null
+    },
+    {
+      "id": "V7",
+      "prompt": "[boot embed]",
+      "ok": true,
+      "detail": "backend=hashing 25237ms; v326 warm parallel -> hashing. PASS if launcher kv_ready or run after warm",
+      "response_preview": "hashing-384",
+      "elapsed_ms": 25236.985200001072,
+      "metrics": null
+    }
+  ]
+}

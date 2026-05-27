@@ -73,8 +73,104 @@ TAVILY_API_KEY=
 # HWIDO_CRASH_AUTO_RESTART=1
 # HWIDO_CRASH_RESTART_DELAY_SEC=4
 
-# 부팅 후 ~2.5초에 시스템 자기분석 스냅샷을 메모리(DB/VDB)에 저장 (1=기본). 끄려면 0/false/no/off.
-# HWIDO_SELF_ANALYSIS_BOOT=1
+# 부팅 후 자기분석 스냅샷(VDB 저장). 기본 끔 — 켜려면 1.
+# HWIDO_SELF_ANALYSIS_BOOT=0
+# 부팅 시 OAuth·self_maintain 일괄 점검. 기본 끔 — 켜려면 1.
+# HWIDO_BOOT_STARTUP_SYNC=0
+# PDF chunk-edge 백필을 부팅 시 스레드로 실행. 기본 끔 — 켜려면 1.
+# HWIDO_PDF_EDGES_BACKFILL_ON_BOOT=0
+# 전 모듈 INFO 로그를 HUD 학습 타임라인에 미러(UI 렉). 기본 끔 — 켜려면 1.
+# HWIDO_HUD_LOG_MIRROR=0
+# HUD CPU/RAM 갱신 주기(ms). 기본 3000.
+# HWIDO_HUD_STATUS_TICK_MS=3000
+# Quantum HUD v25.1 3D Tilt (입력 포커스 시 자동 일시정지). 끄려면 0.
+# HWIDO_HUD_3D_TILT=1
+# HUD 글자 배율 (기본 1.0, 카톡 크기 기준). 더 크게: 1.08~1.15
+# HWIDO_HUD_FONT_SCALE=1.0
+# HUD 폰트 강제 (Windows 기본: Malgun Gothic). 비우면 OS별 자동.
+# HWIDO_HUD_FONT=Malgun Gothic
+# 마스터 입력 직후 자율학습·DB 유지보수 양보(초). 기본 18.
+# HWIDO_POST_INPUT_COOLDOWN_SEC=18
+# 클라우드 LLM 병렬 시도 총 예산(초). 초과 시 Local/Reasoning 폴백. 기본 20.
+# HWIDO_CASCADE_CLOUD_BUDGET_SEC=20
+
+# ── v34 Independent Lifeform ─────────────────────────────────────
+# HWIDO_LOCAL_EMBEDDINGS=1
+# HWIDO_LOCAL_EMBED_MODEL=BAAI/bge-m3
+# HWIDO_BGE_M3_BOOT_PREFETCH=1
+
+# ── v39 Six-Quotient + 렉 박멸 ──
+# HWIDO_SIX_QUOTIENTS=1
+# HWIDO_POST_INPUT_COOLDOWN_SEC=30
+# HWIDO_HUD_STATUS_TICK_MS=4000
+# HWIDO_HUD_STATUS_SLOW_MS=2500
+# HWIDO_EMBED_REJECT_HASHING=1
+# py tools/apply_v39_quotient_policy.py
+
+# ── v38 임베딩 자동 유지 (부팅·주기 — py tools/v326·v328 수동 불필요) ──
+# HWIDO_EMBED_AUTO_MAINTAIN=1
+# HWIDO_EMBED_TICK_SEC=120
+# HWIDO_EMBED_DOCTOR_INTERVAL_SEC=21600
+# HWIDO_EMBED_WARM_INTERVAL_SEC=900
+# HWIDO_EMBED_WARM_BATCH_SIZE=300
+# ── 현재 학습 집중 (로컬 코퍼스 우선) ──
+# py tools/apply_learning_focus_policy.py
+# HWIDO_LEARNING_FOCUS_MODE=1
+# HWIDO_AUTONOMOUS_WEB_LEARNING=0
+# HWIDO_AUTONOMOUS_NEWS_DIGEST=0
+
+# ── UI 렉·크래시 시 안정 부하 (우선 적용) ──
+# py tools/apply_stable_load_policy.py
+# PDF만 스캔(JSON은 language_skill 폴더)
+# HWIDO_LOCAL_CORPUS_EXTENSIONS=.pdf
+# HWIDO_LOCAL_JSON_INGEST=0
+# HWIDO_LOCAL_PDF_MAX_FILES_PER_CYCLE=8
+# HWIDO_LOCAL_PDF_MAX_CHUNKS_PER_RUN=160
+# 언어 스킬 JSON: local_corpus/language_skill
+# HWIDO_LANGUAGE_SKILL_DIR=local_corpus/language_skill
+# HWIDO_LANGUAGE_SKILL_INGEST=1
+# HWIDO_LANGUAGE_SKILL_INGEST_EVERY_N_CYCLES=3
+# HWIDO_EMBED_REALTIME_ON_INGEST=0
+# HWIDO_EMBED_PULSE_WITH_LEARNING=0
+# HWIDO_AUTO_RECOVERY_PDF=0
+# HWIDO_LOCAL_JSON_SKIP_OVER_BYTES=2097152
+
+# ── 고속 학습 (py312 venv 권장) + JSON 코퍼스 ──
+# HWIDO_USE_PY312_VENV=1
+# HWIDO_RUNTIME_PROFILE=py312-fast
+# HWIDO_LOCAL_JSON_INGEST=1
+# HWIDO_LOCAL_CORPUS_EXTENSIONS=.pdf,.json
+# py tools/apply_fast_learning_policy.py
+# (venv 없으면) scripts\setup_py312_venv.bat
+
+# ── v40.2 실시간 임베딩 (습득 동시) + 코퍼스 120% ──
+# HWIDO_EMBED_REALTIME_ON_INGEST=1
+# HWIDO_EMBED_PULSE_WITH_LEARNING=1
+# HWIDO_EMBED_INGEST_WORKERS=4
+# HWIDO_EMBED_PULSE_BATCH=120
+# HWIDO_EMBED_PULSE_INTERVAL_SEC=60
+# HWIDO_CORPUS_LEVERAGE=1.2
+# HWIDO_VDB_BASE_LIMIT=8
+# py tools/apply_embed_accel_policy.py
+# HWIDO_EMBED_BOOT_WARM=1
+# HWIDO_EMBED_BOOT_MAX_BATCHES=20
+# HWIDO_EMBED_BOOT_DELAY_SEC=5
+# 끄려면 HWIDO_EMBED_AUTO_MAINTAIN=0
+# HWIDO_AUTO_PULL=1
+# HWIDO_REASONING_CORE=1
+# HWIDO_METACOGNITION=1
+# HWIDO_CURIOSITY_ENGINE=1
+
+# === v35.0: 인지 주권 (본체=HwidoCognitiveProcessor, 외부=보조) ===
+# HWIDO_V35_COGNITIVE=1
+# HWIDO_AUX_BUDGET_SEC=8
+# HWIDO_LOCAL_POLISH_BUDGET_SEC=6
+
+# === v35.1: 광역 자율학습 + 전 채널 자아형성 ===
+# HWIDO_BROAD_AUTONOMOUS_LEARNING=1
+# HWIDO_DISABLE_FOCUS_GOALS=1
+# HWIDO_BROAD_GOAL_SLOTS=4
+# HWIDO_SELF_FORM_ALL_SOURCES=1
 
 # Brain에 주입되는 "기준 시각" 타임존(IANA, 예: Asia/Seoul). 미설정 시 Asia/Seoul.
 # HWIDO_PRIMARY_TZ=Asia/Seoul
@@ -120,18 +216,35 @@ HWIDO_CHAT_MEMORY=1
 
 # 로컬 PDF 코퍼스: local_corpus/pdf/*.pdf 텍스트 추출 → SQLite·Chroma(기본 켬). 끄려면 0.
 # HWIDO_LOCAL_PDF_INGEST=1
-# PDF 폴더(비우면 프로젝트 내 local_corpus/pdf)
-# HWIDO_LOCAL_PDF_DIR=
-# 자율 주기당 처리할 PDF 파일 수·청크 상한
-# HWIDO_LOCAL_PDF_MAX_FILES_PER_CYCLE=2
-# HWIDO_LOCAL_PDF_MAX_CHUNKS_PER_RUN=48
+# PDF 폴더(비우면 <프로젝트>/local_corpus/pdf). 상대경로는 프로젝트 루트 기준.
+# 설정 경로에 PDF가 없고 기본 폴더에 있으면 자동으로 기본 폴더 사용.
+# HWIDO_LOCAL_PDF_DIR=C:\Project HWIDO\local_corpus\pdf
+# v36 Sentient Imagination — 자발 사고·상상·일화기억·감정공명
+# HWIDO_DMN=1
+# HWIDO_DMN_INTERVAL_SEC=300
+# HWIDO_IMAGINATION=1
+# HWIDO_EPISODIC_MEMORY=1
+# HWIDO_EMOTIONAL_RESONANCE=1
+
+# 고속 로컬 PDF 학습(기본 켬). 끄면 주기당 2파일·48청크 레거시 상한.
+# HWIDO_PDF_FAST_INGEST=1
+# 자율 주기당 처리할 PDF 파일 수·청크 상한(고속 기본 8·160, 상한 12·200)
+# HWIDO_LOCAL_PDF_MAX_FILES_PER_CYCLE=8
+# HWIDO_LOCAL_PDF_MAX_CHUNKS_PER_RUN=160
 # 인제스트 후 동일 본문 local_pdf 행 정리(기본 켬). 끄려면 0.
 # HWIDO_LOCAL_PDF_DEDUPE_PASS=1
 # HWIDO_LOCAL_PDF_DEDUPE_MAX_ROWS=12000
+# SQLite ANALYZE 주기(초). 부팅마다 ANALYZE 하면 대형 DB에서 수 분 지연 — 기본 86400(24h).
+# HWIDO_DB_ANALYZE_INTERVAL_SEC=86400
+# HWIDO_FORCE_DB_ANALYZE=0
 # 코퍼스 색인 한 줄 갱신(local_corpus|library_index, 기본 켬). 끄려면 0.
 # HWIDO_LOCAL_PDF_LIBRARY_INDEX=1
-# 전체 청크 반영 완료·추출 불가 시 원본 PDF 삭제(기본 켬). 원본 보관 시 0.
+# 전체 청크 반영 완료·추출 불가 시 원본 PDF 삭제 또는 _done/_unusable 격리(기본 켬). 보관만 원할 때 0.
 # HWIDO_LOCAL_PDF_DELETE_AFTER_INGEST=1
+# HWIDO_PDF_SWEEP_LEGACY_VERIFY_MAX=15
+# HWIDO_PDF_LEGACY_RESYNC_MAX=6
+# never_attempted·청크 0건 PDF 자동 직접 인제스트(P1 로직, 기본 켬). 끄려면 0.
+# HWIDO_PDF_AUTO_RECOVER_ZERO=1
 
 # 자율 루프 N회마다 최근 메모 줄을 묶어 VDB consolidated_slice로 재저장(연결·복습). 0=끔. 기본 6.
 # HWIDO_INTEGRATION_EVERY_N=4
@@ -190,6 +303,12 @@ HWIDO_CHAT_MEMORY=1
 # Desktop/hwido_oauth_client.json (Google Cloud OAuth HWIDO_CAL) 필요
 # HWIDO_BOOT_STARTUP_SYNC=1
 # HWIDO_OAUTH_BOOT_NOTICE=1
+# OAuth 만료/invalid_grant 시 승인 질문 없이 자동 재인증 시도
+# HWIDO_OAUTH_AUTO_REAUTH=1
+# HWIDO_BOOT_OAUTH_INTERACTIVE=1
+# 브라우저 자동 오픈(기본 1), 강제 consent 끄기(기본 0)
+# HWIDO_OAUTH_AUTO_OPEN_BROWSER=1
+# HWIDO_OAUTH_FORCE_CONSENT=0
 # HWIDO_OAUTH_STALE_WARN_DAYS=3
 # HWIDO_BOOT_SYNC_DELAY_SEC=4
 # HWIDO_BOOT_SELF_MAINTAIN=1
@@ -243,9 +362,74 @@ HWIDO_PDF_EDGES_BACKFILL_MAX=200
 
 # v32.3 H2 자가 복구
 HWIDO_SELF_HEALING=1
+# v40.2: 휘도 자가 판단·복구 — 오류/정체 시 스스로 조치 (주기 타이머·HUD·워커 예외)
+HWIDO_AUTO_RECOVERY=1
+HWIDO_AUTO_RECOVERY_PDF=1
+HWIDO_AUTO_RECOVERY_EMBED=1
+HWIDO_SELF_HEALING_TICK_SEC=180
 HWIDO_HEALING_DISCORD_ALERT=0
 HWIDO_HEALING_DAILY_DIGEST=1
 HWIDO_HEALING_STREAK_ALERT=3
+
+# === v32.10: 자가치유 5단계 임계(초) 정밀 조정 ===
+# φ<0.4 또는 surprise>1.5가 지속될 때 단계별 액션 발동. 기본값은 모두 안전 보수치.
+# v32.10에서 stage5(자가 코딩 제안)는 600→300(5분)으로 단축.
+# HWIDO_SELF_HEALING_STAGE1_SEC=10
+# HWIDO_SELF_HEALING_STAGE2_SEC=30
+# HWIDO_SELF_HEALING_STAGE3_SEC=60
+# HWIDO_SELF_HEALING_STAGE4_SEC=180
+# HWIDO_SELF_HEALING_STAGE5_SEC=300
+# 자가 코딩 제안 자체는 여전히 HWIDO_SELF_CODING=1 + OTP 이중 잠금.
+# HWIDO_SELF_CODING=0
+
+# === v32.10: 메타 톤 자동 복귀 ===
+# 메타 누설 누적 5회 시 hwido_meta_self_tone=basic 자동 압축. 이후 N시간(아래)
+# 동안 누설 0건이면 basic → balanced 자동 복귀. expressive는 OTP `!복원 expressive` 만.
+# HWIDO_TONE_AUTO_RECOVER_HOURS=24
+
+# === v32.10: BGE-M3 첫 다운로드 자식 프로세스 격리 (opt-in) ===
+# 1로 켜면 sentence-transformers 첫 다운로드를 자식 프로세스에서 실행.
+# 다운로드가 hang 되어도 부모가 timeout 도달 시 자식을 kill, 메인 응답 루프 보호.
+# 캐시가 이미 있으면 이 단계는 건너뛰고 in-process 로 즉시 로드(빠름).
+# HWIDO_BGE_M3_USE_SUBPROCESS=0
+# HWIDO_BGE_M3_DL_TIMEOUT_SEC=300
+# hashing 임베딩은 RAG에 쓰지 않음(embed_text→None). 레거시 허용 시 0.
+# HWIDO_EMBED_REJECT_HASHING=1
+
+# === v32.11: 멀티에이전트 sub-agent 라우팅 (opt-in) ===
+# 1로 켜면 HwidoSovereignSelf.respond() 안에서 ResearchAgent → brain → ReasoningAgent
+# 순차 호출. 단일 응답에서 sub-agent 호출 최대 2개 + 누적 예산(초)으로 자율 제한.
+# 응답 시간이 약 1.3배 늘 수 있으니 마스터께서 명시적으로 활성화하실 때만 켜기 권장.
+# 0(기본 OFF) 일 때 기존 monolithic 경로 100% 동일.
+# HWIDO_SUBAGENT_ROUTING=0
+# HWIDO_SUBAGENT_BUDGET_SEC=7
+
+# === v32.11: 메타 톤 balanced → expressive 자동 복귀 ===
+# basic → balanced 복귀(HWIDO_TONE_AUTO_RECOVER_HOURS) 이후 N일간 메타 누설 0건 +
+# logs/v328_cognition.json 최근 10회 평균 인지점수 ≥ MIN_SCORE +
+# basic→balanced 시점 이후 누적 응답 ≥ MIN_TURNS 셋 다 만족 시에만 expressive 자동 복귀.
+# 조건 미달 시 expressive 는 영구히 OTP `!복원 expressive` 전용.
+# HWIDO_TONE_EXPRESSIVE_AUTO_RECOVER_DAYS=7
+# HWIDO_TONE_EXPRESSIVE_AUTO_MIN_SCORE=0.8
+# HWIDO_TONE_EXPRESSIVE_MIN_TURNS=100
+
+# === v32.11-D1: ExecutionAgent 자율 학습 트리거 (이중 잠금) ===
+# HWIDO_SUBAGENT_ROUTING=1 + HWIDO_SUBAGENT_AUTO_LEARN=1 둘 다 켰을 때만 작동.
+# 휘도가 sub-agent 라우팅 ON 상태에서 직접 학습 도메인 선택 가능.
+# HWIDO_SUBAGENT_AUTO_LEARN=0
+
+# === v32.11-D3: 자가 진단 자율 발화 (φ 평균 <0.4 연속 3일) ===
+# HWIDO_AUTO_SELF_DIAG=0
+# 발화는 hwido_phi_diagnostician.analyze_phi_trend 안에서 system_kv 기반 누적 일수 관리.
+# 알림 최소 18시간 간격으로 디스플레이 흡수 방지.
+
+# === v32.11-P2: 스캔본 PDF OCR 폴백 (Tesseract 의존) ===
+# 1로 켜면 _extract_text 가 0자 반환 시 pytesseract + pdf2image 로 재시도.
+# pytesseract/Tesseract/pdf2image/Poppler 중 하나라도 부재면 자동 비활성.
+# HWIDO_PDF_OCR_FALLBACK=0
+# HWIDO_PDF_OCR_MAX_PAGES=80
+# HWIDO_PDF_OCR_TIMEOUT_S=600
+# HWIDO_PDF_OCR_LANG=kor+eng
 
 # === v32.4-A: Vector Index Pruning ===
 # HWIDO_VECTOR_PRUNER=1
@@ -263,6 +447,86 @@ HWIDO_HEALING_STREAK_ALERT=3
 # HWIDO_TOTP_KEK_ARGON2_MEMORY_MB=64
 # HWIDO_TOTP_KEK_PROVIDER=keyring
 # KEK: OS keyring hwido/totp_kek — .env에 평문 secret 금지
+
+# === v32.13: 휘도 자체 추론 엔진 (외부 LLM 없이도 학습 자료로 사고) ===
+# 1=켜기(기본). LLM 3종+LocalLLM 모두 실패 시 학습된 PDF·axiom·통합노트로
+# 4단 추론(회수→관통→합성→기록) 수행. 학습량이 늘수록 답변이 깊어짐.
+# HWIDO_REASONING_CORE=1
+
+# === v32.14–15: 한국어 학습·응답 (마스터=한국인) ===
+# 전 학습 VDB(PDF·OA·RSS·자율학습 등) 영문 → translation|* 한국어 자기화.
+# LLM 가용 시 LLM 번역, 불가 시 국립국어원 용어 사전. RAG·추론은 translation|* 최우선.
+# HWIDO_TRANSLATION_ENGINE=1
+# HWIDO_TRANSLATION_AUTO=1
+# HWIDO_TRANSLATION_BATCH_SIZE=10
+# HWIDO_TRANSLATION_MIN_ENGLISH_RATIO=0.42
+# HWIDO_LEARNING_LOCALIZE_KOREAN=1
+# (별칭 HWIDO_LEARNING_KOREAN_ONLY — 「한국어 자료만」이 아니라 다언어 학습 후 한국어 자기화)
+# HWIDO_RESPONSE_KOREAN_FIRST=1
+
+# === v32.16: 뇌격(Neural Nexus) — 10대 인지 순환, 지시 없이 맥박 ===
+# HWIDO_NEURAL_NEXUS=1
+# HWIDO_NEURAL_HEARTBEAT_SEC=30
+# HWIDO_NEURAL_HUD=1
+
+# === v32.17: 자연어 작업 지시 (! 없이 「pdf 정리해」「코드 수정해줘」 등) ===
+# HWIDO_NATURAL_INTENT=1
+
+# === Python 3.14 안정 프로필 (torch DLL 실패 시) ===
+# py tools/apply_py314_stable_policy.py  → logs/hwido_runtime_overrides.env 반영
+# HWIDO_RUNTIME_PROFILE=py314
+# HWIDO_EMBED_ORDER=hash
+# HWIDO_EMBED_REJECT_HASHING=0
+# HWIDO_AUTO_EMBED_RECOVERY=0
+# HWIDO_EMBED_SKIP_DOCTOR_RELOAD=1
+# HWIDO_EMBED_BOOT_WARM=0
+# HWIDO_EMBED_QUIET_HASHING=1
+# (근본 해결) py install 3.12 후 scripts/setup_py312_venv.bat
+
+# === v40.1: 무료 멀티 프로바이더 (선택) — 아래 3줄에 키만 입력 ===
+# CEREBRAS_API_KEY=
+# MISTRAL_API_KEY=
+# COHERE_API_KEY=
+# CEREBRAS_MODEL=llama-3.3-70b
+# MISTRAL_MODEL=mistral-small-latest
+# COHERE_MODEL=command-r-08-2024
+# HWIDO_MODEL_FRESHNESS_CHECK=1
+# HWIDO_MULTI_PROVIDER=1
+# HWIDO_EMBED_PARALLEL_WITH_LEARNING=1
+# HWIDO_EMBED_REALTIME_ON_INGEST=1
+# HWIDO_EMBED_PULSE_WITH_LEARNING=1
+# HWIDO_CORPUS_LEVERAGE=1.2
+# HWIDO_VDB_BASE_LIMIT=8
+
+# === v42.0 Linguistic Embodiment — 언어 체화 엔진 ===
+# HWIDO_LINGUISTIC_EMBODIMENT=1
+# HWIDO_EMBODIMENT_HARVEST_INTERVAL=3
+
+# === v43.0 Domain Embodiment — 추론·연산·주식 ===
+# HWIDO_REASONING_EMBODIMENT=1
+# HWIDO_COMPUTATION_EMBODIMENT=1
+# HWIDO_STOCK_EMBODIMENT=1
+# HWIDO_STOCK_YFINANCE=0
+# KRX_API_KEY=
+# DATAGOKR_API_KEY=
+
+# === v43.1 통합 HUD ===
+# !학습 — PDF·언어스킬·번역·체화 일괄
+# !자료취합 — 웹/OA/URL 수집 + 소형 HF 자동 다운로드
+# HWIDO_AUTO_FETCH_CORPUS=1
+
+# === v44.0 Self-Evolving Sovereign Intelligence ===
+HWIDO_EMBED_HEALTH=1
+HWIDO_SELF_EVOLUTION_DIAG=1
+HWIDO_OBSERVABILITY=1
+HWIDO_KNOWLEDGE_GRAPH=1
+HWIDO_DB_GOVERNANCE=1
+# Canonical *_ENABLED aliases are also supported.
+HWIDO_EMBED_HEALTH_ENABLED=1
+HWIDO_SELF_EVOLUTION_DIAG_ENABLED=1
+HWIDO_OBSERVABILITY_ENABLED=1
+HWIDO_KNOWLEDGE_GRAPH_ENABLED=1
+HWIDO_DB_GOVERNANCE_ENABLED=1
 
 # ══════════════════════════════════════════════════════════════════════
 # 보안 주의사항

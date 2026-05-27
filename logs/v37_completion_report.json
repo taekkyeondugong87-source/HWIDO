@@ -1,0 +1,48 @@
+{
+  "version": "v37.0",
+  "generated_at": "2026-05-22T02:58:11.220050+00:00",
+  "passed": 8,
+  "total": 8,
+  "checks": [
+    {
+      "name": "v37 context_filter",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "잡담 분류",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "3-layer",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "메타 누출 필터",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Cognitive 잡담 가드",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "UnifiedWorker._reflex_reply",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Brain FACT v37",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "MindController",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

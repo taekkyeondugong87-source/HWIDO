@@ -33,7 +33,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("HwidoBrainArch")
 
@@ -105,6 +105,164 @@ class BrainRegion:
 
 
 # ─────────────────────────────────────────────────────────────
+# NeuralSynapse — 영역 간 결합
+# ─────────────────────────────────────────────────────────────
+class NeuralSynapse:
+    """한 영역 발화가 임계에 도달하면 다른 영역·system_kv에 효과."""
+
+    SYNAPSE_RULES = [
+        ("hippocampus", "cerebrum", 1, "boost_synthesis"),
+        ("limbic", "hippocampus", 5, "trigger_learning"),
+        ("brainstem", "cerebrum", 100, "self_reflection"),
+        ("cerebellum", "limbic", 20, "reduce_curiosity"),
+    ]
+
+    def __init__(self, architecture: "HwidoBrainArchitecture") -> None:
+        self.arch = architecture
+        self._fire_thresholds: Dict[str, int] = {}
+        self._effects_triggered: List[Dict[str, Any]] = []
+
+    def _region(self, latin: str) -> Optional[BrainRegion]:
+        key = (latin or "").strip().lower()
+        return {
+            "cerebrum": self.arch.cerebrum,
+            "cerebellum": self.arch.cerebellum,
+            "brainstem": self.arch.brainstem,
+            "limbic": self.arch.limbic,
+            "hippocampus": self.arch.hippocampus,
+        }.get(key)
+
+    def check_synapses(self, memory_mgr: Any = None) -> List[Dict[str, Any]]:
+        triggered: List[Dict[str, Any]] = []
+        for src, dst, threshold, effect in self.SYNAPSE_RULES:
+            src_region = self._region(src)
+            if src_region is None:
+                continue
+            key = f"{src}->{dst}:{effect}"
+            last_count = self._fire_thresholds.get(key, 0)
+            current = src_region.activity_count
+            if current - last_count >= threshold:
+                triggered.append(
+                    {
+                        "src": src,
+                        "dst": dst,
+                        "effect": effect,
+                        "src_fires": current,
+                    }
+                )
+                self._fire_thresholds[key] = current
+                self._apply_effect(effect, memory_mgr)
+        if triggered:
+            self._effects_triggered.extend(triggered)
+        return triggered
+
+    def _apply_effect(self, effect: str, memory_mgr: Any) -> None:
+        if memory_mgr is None:
+            return
+        try:
+            if effect == "boost_synthesis":
+                memory_mgr.set_system_kv("hwido_synapse_synthesis_boost", "1")
+            elif effect == "trigger_learning":
+                memory_mgr.set_system_kv("hwido_synapse_learning_pending", "1")
+            elif effect == "self_reflection":
+                memory_mgr.set_system_kv("hwido_synapse_reflection_pending", "1")
+            elif effect == "reduce_curiosity":
+                ego = memory_mgr.get_latest_ego_state()
+                new_cu = max(20.0, float(ego.get("curiosity", 50)) - 0.5)
+                memory_mgr.save_ego_state(
+                    new_cu,
+                    ego.get("resilience", 0),
+                    ego.get("optimization", 0),
+                )
+        except Exception as e:
+            logger.debug("[Synapse] 효과 적용 실패 %s: %s", effect, e)
+
+    def get_report(self) -> str:
+        recent = self._effects_triggered[-10:]
+        if not recent:
+            return "시냅스 결합 없음"
+        lines = [f"최근 결합 {len(recent)}회:"]
+        for t in recent[-5:]:
+            lines.append(
+                f"  · {t['src']}({t['src_fires']}회) → {t['dst']}: {t['effect']}"
+            )
+        return "\n".join(lines)
+
+
+class NeuralDataFlow:
+    """뇌 영역 간 실제 데이터 흐름 (v35)."""
+
+    def __init__(self, memory_mgr: Any) -> None:
+        self.memory = memory_mgr
+        self._flow_log: List[Dict[str, Any]] = []
+
+    def hippocampus_to_cerebrum(self, query: str, recalled_data: List[str]) -> Dict[str, Any]:
+        flow = {
+            "src": "hippocampus",
+            "dst": "cerebrum",
+            "data": {
+                "query": (query or "")[:120],
+                "recalled_count": len(recalled_data),
+                "snippets": recalled_data[:3],
+            },
+            "ts": time.time(),
+        }
+        self._flow_log.append(flow)
+        try:
+            fire("hippocampus", "data_to_cerebrum")
+            fire("cerebrum", "data_from_hippocampus")
+        except Exception:
+            pass
+        return flow
+
+    def limbic_to_hippocampus(self, curiosity_signal: float) -> Dict[str, Any]:
+        if curiosity_signal > 0.7:
+            try:
+                self.memory.set_system_kv("limbic_to_hippocampus_pending", "1")
+            except Exception:
+                pass
+            flow = {
+                "src": "limbic",
+                "dst": "hippocampus",
+                "action": "trigger_autonomous_learning",
+                "curiosity": curiosity_signal,
+            }
+            self._flow_log.append(flow)
+            return flow
+        return {}
+
+    def cerebrum_to_limbic(self, response_quality: float) -> Dict[str, Any]:
+        try:
+            ego = self.memory.get_latest_ego_state()
+            if response_quality > 0.8:
+                new_re = min(100.0, float(ego.get("resilience", 0)) + 0.2)
+                self.memory.save_ego_state(
+                    ego.get("curiosity", 50),
+                    new_re,
+                    ego.get("optimization", 0),
+                )
+        except Exception:
+            pass
+        flow = {
+            "src": "cerebrum",
+            "dst": "limbic",
+            "quality": response_quality,
+        }
+        self._flow_log.append(flow)
+        return flow
+
+    def get_flow_report(self, limit: int = 10) -> str:
+        recent = self._flow_log[-limit:]
+        if not recent:
+            return "데이터 흐름 없음"
+        lines = [f"최근 {len(recent)}회 흐름:"]
+        for f in recent:
+            action = f.get("action") or "data"
+            lines.append(f"  · {f.get('src')} → {f.get('dst')}: {action}")
+        return "\n".join(lines)
+
+
+# ─────────────────────────────────────────────────────────────
 # HwidoBrainArchitecture — 5영역 통합 신경 지도
 # ─────────────────────────────────────────────────────────────
 class HwidoBrainArchitecture:
@@ -147,6 +305,8 @@ class HwidoBrainArchitecture:
             module_hint="memory_manager + quantum_vector_docs + axiom_table",
         )
         self._boot_ts = time.time()
+        self.synapse = NeuralSynapse(self)
+        self.data_flow: Optional[NeuralDataFlow] = None
         logger.info(
             "[Arch] 휘도 신경 구조 가동 — 대뇌·소뇌·뇌간·변연계·해마 5영역 통합"
         )
@@ -183,6 +343,9 @@ class HwidoBrainArchitecture:
     def all_snapshots(self) -> Dict[str, Dict]:
         return {r.latin.lower(): r.snapshot() for r in self.regions}
 
+    def attach_memory(self, memory_mgr: Any) -> None:
+        self.data_flow = NeuralDataFlow(memory_mgr)
+
 
 # ─────────────────────────────────────────────────────────────
 # 전역 액세서 — 어디서든 같은 뇌 구조를 참조
@@ -196,6 +359,17 @@ def get_brain_architecture() -> HwidoBrainArchitecture:
     if _GLOBAL_ARCH is None:
         _GLOBAL_ARCH = HwidoBrainArchitecture()
     return _GLOBAL_ARCH
+
+
+def fire_and_check_synapses(
+    region: str,
+    event: str = "",
+    latency_ms: float = 0.0,
+    memory_mgr: Any = None,
+) -> List[Dict[str, Any]]:
+    """발화 후 시냅스 결합 점검."""
+    fire(region, event, latency_ms)
+    return get_brain_architecture().synapse.check_synapses(memory_mgr)
 
 
 def fire(region: str, event: str = "", latency_ms: float = 0.0) -> None:

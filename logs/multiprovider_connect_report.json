@@ -1,0 +1,52 @@
+{
+  "version": "v40.1-multiprovider",
+  "generated_at": "2026-05-22T10:48:07.227965+00:00",
+  "cloud_keys_active": 6,
+  "target_backends": 7,
+  "checks": [
+    {
+      "provider": "gemini",
+      "key_set": true
+    },
+    {
+      "provider": "groq",
+      "key_set": true
+    },
+    {
+      "provider": "openrouter",
+      "key_set": true
+    },
+    {
+      "provider": "cerebras",
+      "key_set": true
+    },
+    {
+      "provider": "mistral",
+      "key_set": true
+    },
+    {
+      "provider": "cohere",
+      "key_set": true
+    },
+    {
+      "provider": "router_cerebras",
+      "key_set": true,
+      "adapter": true
+    },
+    {
+      "provider": "router_mistral",
+      "key_set": true,
+      "adapter": true
+    },
+    {
+      "provider": "router_cohere",
+      "key_set": true,
+      "adapter": true
+    },
+    {
+      "provider": "embed_parallel_learning",
+      "key_set": true,
+      "detail": "1"
+    }
+  ]
+}

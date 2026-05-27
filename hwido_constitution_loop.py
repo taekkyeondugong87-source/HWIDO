@@ -116,13 +116,18 @@ def _no_excessive_certainty(u: str, r: str) -> bool:
 _META_TAG_RE = re.compile(
     r"\[(SELF_IDENTITY|HWIDO_TOOLS|LOCAL_TIME|SELF_RUN|"
     r"INNER_KNOWLEDGE|LEARNED_CORPUS|WEB_SNIPPETS|URL_FETCH|"
-    r"마스터_최근_지시|뉴런_시냅스|대화_스타일_중점)\]",
+    r"마스터_최근_지시|뉴런_시냅스|대화_스타일_중점|"
+    r"휘도_자기상태|뉴런_단기_연속_스냅샷|관계\s*기억)"
+    r"(\s*[—\-:][^\]]*)?\]",
     re.I,
 )
 
 
 def _no_meta_tag_leak(u: str, r: str) -> bool:
     return not _META_TAG_RE.search(r or "")
+
+
+META_LEAK_LABEL = "내부 메타 태그가 본문에 노출되지 않았는가"
 
 
 _3RD_SELF_RE = re.compile(
@@ -238,6 +243,35 @@ class ConstitutionLoop:
             conn.close()
         except Exception as e:
             logger.debug(f"[Constitution] 위반 기록 실패: {e}")
+        if META_LEAK_LABEL in label:
+            try:
+                cur = int(self.memory.get_system_kv("hwido_meta_leak_count", "0") or 0)
+            except Exception:
+                cur = 0
+            cur += 1
+            try:
+                self.memory.set_system_kv("hwido_meta_leak_count", str(cur))
+            except Exception:
+                pass
+            try:
+                import time as _time
+
+                self.memory.set_system_kv(
+                    "hwido_meta_last_leak_ts", f"{_time.time():.3f}"
+                )
+            except Exception:
+                pass
+            if cur >= 5:
+                try:
+                    tone = (self.memory.get_system_kv("hwido_meta_self_tone", "") or "").strip()
+                    if tone != "basic":
+                        self.memory.set_system_kv("hwido_meta_self_tone", "basic")
+                        logger.warning(
+                            "[v32.9] 메타 누설 누적 %d회 → hwido_meta_self_tone=basic 자동 압축",
+                            cur,
+                        )
+                except Exception:
+                    pass
 
     async def revise_if_needed(
         self,

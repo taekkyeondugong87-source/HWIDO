@@ -164,6 +164,8 @@ def consume_dual_approval_line(memory_mgr: Any, line: str) -> Tuple[bool, str]:
         except Exception as e:
             _sc_extra = f"(자가 코딩 적용 경로: {type(e).__name__})"
             logger.debug(f"[MasterSafety] 자가 코딩 적용 후크: {e}")
+    elif intent_snapshot and intent_snapshot.startswith("톤 복원:"):
+        _sc_extra = _apply_tone_recovery_after_otp(memory_mgr, intent_snapshot)
     else:
         _sc_extra = ""
     return (
@@ -172,3 +174,78 @@ def consume_dual_approval_line(memory_mgr: Any, line: str) -> Tuple[bool, str]:
         f"약 {sg_win // 60}분 안에 1회 진행할 수 있습니다."
         + (f"\n{_sc_extra}" if _sc_extra else ""),
     )
+
+
+_ALLOWED_TONES = {"basic", "balanced", "expressive"}
+
+
+def _normalize_tone(raw: str) -> str:
+    t = (raw or "").strip().lower()
+    aliases = {
+        "표준": "balanced",
+        "기본": "balanced",
+        "균형": "balanced",
+        "온전": "expressive",
+        "풍성": "expressive",
+        "확장": "expressive",
+        "expressive": "expressive",
+        "balanced": "balanced",
+        "basic": "basic",
+        "압축": "basic",
+        "최소": "basic",
+    }
+    return aliases.get(t, t)
+
+
+def start_tone_recovery_challenge(memory_mgr: Any, target_tone: str) -> str:
+    """v32.10 — `!복원 [balanced|expressive]` OTP 게이트 시작.
+
+    톤이 `basic`으로 자동 압축된 뒤 마스터께서 즉시 복원하실 수 있는 경로.
+    OTP 승인 후 `_apply_tone_recovery_after_otp`가 실제 톤·카운터를 리셋한다.
+    """
+    tone = _normalize_tone(target_tone) or "balanced"
+    if tone not in _ALLOWED_TONES:
+        return (
+            "마스터, 톤은 basic / balanced / expressive 중 하나여야 해요. "
+            "예: `!복원 expressive`"
+        )
+    try:
+        cur_tone = (memory_mgr.get_system_kv("hwido_meta_self_tone", "") or "").strip().lower()
+    except Exception:
+        cur_tone = ""
+    if cur_tone == tone:
+        return f"마스터, 현재 톤이 이미 '{tone}'입니다. 추가 복원 없이 유지합니다."
+    label = f"톤 복원: {cur_tone or '?'} → {tone}"
+    return start_dual_approval(memory_mgr, label)
+
+
+def _apply_tone_recovery_after_otp(memory_mgr: Any, intent_snapshot: str) -> str:
+    """OTP 승인 직후 톤·메타 누설 카운터를 일관되게 재설정."""
+    try:
+        m = re.search(r"톤 복원:\s*[\w\?]+\s*→\s*(\w+)", intent_snapshot)
+        target = _normalize_tone(m.group(1)) if m else "balanced"
+        if target not in _ALLOWED_TONES:
+            target = "balanced"
+        memory_mgr.set_system_kv("hwido_meta_self_tone", target)
+        memory_mgr.set_system_kv("hwido_meta_leak_count", "0")
+        try:
+            import time as _time
+
+            memory_mgr.set_system_kv(
+                "hwido_meta_tone_recovered_ts", f"{_time.time():.3f}"
+            )
+        except Exception:
+            pass
+        try:
+            memory_mgr.log_autonomous_action(
+                "tone_recovery",
+                "TONE_OTP_APPLIED",
+                "INFO",
+                intent_snapshot[:200],
+            )
+        except Exception:
+            pass
+        return f"🎚️ 톤 '{target}' 로 복원했습니다. 메타 누설 카운터도 0으로 초기화했어요."
+    except Exception as e:
+        logger.debug(f"[MasterSafety] tone recovery apply: {e}")
+        return f"(톤 복원 적용 경로 경고: {type(e).__name__})"

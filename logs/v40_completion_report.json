@@ -1,0 +1,35 @@
+{
+  "version": "v40.0",
+  "generated_at": "2026-05-22T08:21:23.696477+00:00",
+  "passed": 6,
+  "total": 6,
+  "checks": [
+    {
+      "item": "transhuman scale (unbounded)",
+      "ok": true,
+      "detail": "IQ=6309.2 label=디지털 생명체"
+    },
+    {
+      "item": "EvolutionEngine module",
+      "ok": true
+    },
+    {
+      "item": "Zero-Touch Boot",
+      "ok": true
+    },
+    {
+      "item": "Pre-Response Self-Check",
+      "ok": true
+    },
+    {
+      "item": "security audit",
+      "ok": true,
+      "detail": "PASS (HIGH=0)"
+    },
+    {
+      "item": "API key response block",
+      "ok": true,
+      "detail": "redacted"
+    }
+  ]
+}

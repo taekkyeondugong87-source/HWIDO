@@ -1,0 +1,126 @@
+{
+  "version": "v44.0",
+  "generated_at": "2026-05-26T05:16:51.331950+00:00",
+  "passed": 28,
+  "total": 28,
+  "checks": [
+    {
+      "name": "module hwido_version_registry",
+      "ok": true
+    },
+    {
+      "name": "module hwido_embedding_health",
+      "ok": true
+    },
+    {
+      "name": "module hwido_self_evolution_diagnostic",
+      "ok": true
+    },
+    {
+      "name": "module hwido_observability",
+      "ok": true
+    },
+    {
+      "name": "module hwido_knowledge_graph",
+      "ok": true
+    },
+    {
+      "name": "module hwido_db_governance",
+      "ok": true
+    },
+    {
+      "name": "버전 레지스트리",
+      "ok": true,
+      "detail": "16개 기능 매핑"
+    },
+    {
+      "name": "DB table embedding_health_log",
+      "ok": true
+    },
+    {
+      "name": "DB table evolution_trajectory",
+      "ok": true
+    },
+    {
+      "name": "DB table metrics_timeseries",
+      "ok": true
+    },
+    {
+      "name": "DB table kg_nodes",
+      "ok": true
+    },
+    {
+      "name": "DB table kg_edges",
+      "ok": true
+    },
+    {
+      "name": "DB table integration_notes_archive",
+      "ok": true
+    },
+    {
+      "name": "임베딩 건강 진단",
+      "ok": true,
+      "detail": "backend=(none), degraded=True"
+    },
+    {
+      "name": "자가 진화 진단",
+      "ok": true,
+      "detail": "약점=IQ"
+    },
+    {
+      "name": "지식 그래프 추출",
+      "ok": true,
+      "detail": "7개 개념, 21개 엣지"
+    },
+    {
+      "name": "메트릭 수집/플러시",
+      "ok": true,
+      "detail": "samples=12, flushed=16"
+    },
+    {
+      "name": "DB 거버넌스 보고",
+      "ok": true,
+      "detail": "💾 [DB 상태]"
+    },
+    {
+      "name": "HUD !버전",
+      "ok": true
+    },
+    {
+      "name": "HUD !임베딩상태",
+      "ok": true
+    },
+    {
+      "name": "HUD !진화궤적",
+      "ok": true
+    },
+    {
+      "name": "HUD !즉시진화",
+      "ok": true
+    },
+    {
+      "name": "HUD !메트릭",
+      "ok": true
+    },
+    {
+      "name": "HUD !그래프",
+      "ok": true
+    },
+    {
+      "name": "HUD !지식그래프",
+      "ok": true
+    },
+    {
+      "name": "HUD !DB상태",
+      "ok": true
+    },
+    {
+      "name": "HUD !DB정리",
+      "ok": true
+    },
+    {
+      "name": "HUD 버전 타이틀 통합",
+      "ok": true
+    }
+  ]
+}

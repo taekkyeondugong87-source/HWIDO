@@ -71,9 +71,71 @@ PC_APP_PATTERNS: Dict[str, Dict[str, Any]] = {
 }
 
 LAUNCH_INTENT = re.compile(
-    r"(실행|켜|열어|띄워|시작|불러|run|start|launch|open)", re.I
+    r"(실행해|열어|켜줘|꺼줘|실행시켜|작업\s*이어|이어서\s*해|"
+    r"창\s*열어|닫아줘|클릭해|입력해줘|화면\s*캡처|스크린샷|"
+    r"실행|켜|띄워|시작|불러|run|start|launch|open)",
+    re.I,
+)
+PC_INTENT_NEGATIVE = re.compile(
+    r"(궁금|알려|뭐야|뭐지|어떻|왜|언제|어디|설명|말해|"
+    r"생각|느낌|기분|이야기|얘기|대화|잡담)",
+    re.I,
+)
+PC_TARGET_RE = re.compile(
+    r"(카톡|카카오|크롬|엣지|메모장|탐색기|폴더|파일|"
+    r"앱|프로그램|창|화면|한글|엑셀|워드|디스코드|"
+    r"vscode|vs\s*code|.*해줘$)",
+    re.I,
 )
 CAPABILITY_INTENT = re.compile(r"(가능|할\s*수\s*있|access|접근)", re.I)
+
+# 사이트 별칭 → 브라우저 실행 시 URL 인자
+_SITE_URLS: Dict[str, str] = {
+    "naver": "https://www.naver.com",
+    "네이버": "https://www.naver.com",
+    "google": "https://www.google.com",
+    "구글": "https://www.google.com",
+    "youtube": "https://www.youtube.com",
+    "유튜브": "https://www.youtube.com",
+    "daum": "https://www.daum.net",
+    "다음": "https://www.daum.net",
+}
+
+
+def _resolve_launch_url(text: str) -> str:
+    """자연어에서 브라우저에 넘길 URL 추출."""
+    t = (text or "").strip()
+    if not t:
+        return ""
+    try:
+        from hwido_pc_automation import _parse_url
+
+        u = _parse_url(t)
+        if u:
+            return u
+    except ImportError:
+        pass
+    m = re.search(r"https?://\S+", t, re.I)
+    if m:
+        return m.group(0).rstrip(").,]")
+    m = re.search(r"(www\.\S+)", t, re.I)
+    if m:
+        return "https://" + m.group(1).rstrip(").,]")
+    low = t.lower()
+    for alias, url in _SITE_URLS.items():
+        if alias.lower() in low or alias in t:
+            return url
+    return ""
+
+
+def is_pc_intent(user_input: str) -> bool:
+    """강동사+대상이 함께 있을 때만 PC 인텐트."""
+    t = (user_input or "").strip()
+    if not t or PC_INTENT_NEGATIVE.search(t):
+        return False
+    if not LAUNCH_INTENT.search(t):
+        return False
+    return bool(PC_TARGET_RE.search(t))
 
 
 def _full_pc_allowed() -> bool:
@@ -93,7 +155,9 @@ def detect_pc_action(text: str) -> Optional[Dict[str, Any]]:
             return {"action": "no_action", "reason": "hypothetical"}
     except ImportError:
         pass
-    if not LAUNCH_INTENT.search(t):
+    if PC_INTENT_NEGATIVE.search(t) and not LAUNCH_INTENT.search(t):
+        return None
+    if not is_pc_intent(t) and not LAUNCH_INTENT.search(t):
         if CAPABILITY_INTENT.search(t):
             for app, cfg in PC_APP_PATTERNS.items():
                 for p in cfg["patterns"]:
@@ -106,15 +170,21 @@ def detect_pc_action(text: str) -> Optional[Dict[str, Any]]:
                             "raw": t,
                         }
         return None
+    if not is_pc_intent(t):
+        return None
     for app, cfg in PC_APP_PATTERNS.items():
         for p in cfg["patterns"]:
             if re.search(p, t, re.I):
+                url = ""
+                if app in ("크롬", "엣지"):
+                    url = _resolve_launch_url(t)
                 return {
                     "action": "launch",
                     "app": app,
                     "exe": cfg["exe"][0],
                     "paths": list(cfg["paths"]),
                     "raw": t,
+                    "url": url,
                 }
     return None
 
@@ -146,19 +216,28 @@ def execute_pc_action(action_dict: Dict[str, Any]) -> str:
             "설치 안 되었거나 다른 경로에 있어요."
         )
     if act == "launch":
+        url = (action_dict.get("url") or "").strip()
+        if not url:
+            url = _resolve_launch_url(action_dict.get("raw") or "")
+        def _launch(exe_path: str) -> str:
+            args = [exe_path] + ([url] if url else [])
+            subprocess.Popen(args, shell=False)
+            if url:
+                return f"마스터, {app}으로 {url} 을(를) 열었어요."
+            return f"마스터, {app}을 실행했어요."
+
         for p in paths:
             expanded = os.path.expandvars(p)
             if os.path.isfile(expanded):
                 try:
-                    subprocess.Popen([expanded], shell=False)
-                    return f"마스터, {app}을 실행했어요."
+                    return _launch(expanded)
                 except OSError as e:
                     return f"마스터, {app} 실행 중 오류: {type(e).__name__}"
             which = shutil.which(expanded) or shutil.which(exe)
             if which:
                 try:
-                    subprocess.Popen([which], shell=False)
-                    return f"마스터, {app}을 실행했어요. ({which})"
+                    msg = _launch(which)
+                    return f"{msg} ({which})" if not url else msg
                 except OSError as e:
                     return f"마스터, {app} 실행 중 오류: {type(e).__name__}"
         return f"마스터, {app}의 실행 파일을 찾지 못했어요. 설치 경로를 확인해 주세요."

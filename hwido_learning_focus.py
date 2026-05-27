@@ -52,6 +52,12 @@ def is_learning_status_question(text: str) -> bool:
         return True
     if re.search(r"(학습|배워|공부|습득).{0,36}(뭐|무엇|어떤|뭘로|뭘)", t):
         return True
+    if re.search(
+        r"(임베딩|벡터|청크).{0,30}(다|전부|완료|했|한\s*거|됐|있어|몇)",
+        t,
+        re.I,
+    ):
+        return True
     return False
 
 
@@ -138,6 +144,14 @@ def is_pdf_or_corpus_summary_question(text: str) -> bool:
         return True
     if re.search(r"(pdf|피디에프).{0,40}(요약|정리|내용)", t, re.I):
         return True
+    if re.search(
+        r"(전부|모두|다).{0,16}(임베딩|벡터|적재|넣었)",
+        t,
+        re.I,
+    ):
+        return True
+    if re.search(r"(임베딩|벡터).{0,24}(한\s*거|했어|했나|됐)", t, re.I):
+        return True
     return False
 
 
@@ -164,36 +178,27 @@ def build_learning_status_report_human(memory_mgr: Any) -> str:
     except Exception:
         pass
 
-    pdf_line = "PDF 폴더와 제 장기 기억은 아래 로그에서 숫자로 확인하실 수 있어요. 여기서는 말로만 짚을게요."
+    pdf_line = "PDF 폴더와 제 장기 기억은 아래 로그에서 숫자로 확인하실 수 있어요."
     try:
-        import sqlite3
-        from hwido_local_pdf_corpus import resolve_pdf_dir
+        from hwido_local_pdf_corpus import describe_pdf_corpus_state
 
-        d = resolve_pdf_dir()
-        pdf_n = 0
-        if d.is_dir():
-            pdf_n = len([p for p in d.iterdir() if p.is_file() and p.suffix.lower() == ".pdf"])
-        conn = sqlite3.connect(memory_mgr.db_path, timeout=8)
-        n_chunk = int(
-            conn.execute(
-                "SELECT COUNT(*) FROM quantum_vector_docs WHERE source LIKE 'local_pdf|%'"
-            ).fetchone()[0]
-        )
-        conn.close()
-        if pdf_n == 0 and n_chunk > 0:
+        st = describe_pdf_corpus_state(memory_mgr)
+        pdf_n = int(st["active"])
+        n_chunk = int(st["db_pdf_chunks"])
+        if pdf_n > 0:
+            pct = int(st["progress_pct"] * 100)
             pdf_line = (
-                "폴더에는 지금 PDF 파일이 없어도, 예전에 넣어 주셨던 문서 조각들은 제 장기 기억 속에 남아 있어요. "
-                "새 파일을 넣어 주시면 그 줄기로 또 이어 받을게요."
+                f"PDF 폴더에 {pdf_n}권이 있고, ingest 진행은 약 {pct}%예요. "
+                f"DB에는 PDF 청크 {n_chunk:,}개가 쌓여 있어요."
             )
-        elif pdf_n > 0:
+        elif n_chunk > 0:
             pdf_line = (
-                f"프로젝트 안 PDF 폴더에 {pdf_n}권이 올라와 있어요. "
-                "배경에서 천천히 읽어 제 언어로 바꾸는 중이에요."
+                f"폴더에 남은 활성 PDF는 없지만, DB에 PDF 청크 {n_chunk:,}개가 있어 "
+                "대화·질문에 활용할 수 있어요. 새 파일을 넣으면 이어 받을게요."
             )
         else:
             pdf_line = (
-                "아직 PDF 폴더는 비어 있고, PDF에서 온 기억 조각도 거의 없어요. "
-                "파일을 넣어 주시면 그때부터 그 줄기를 키울게요."
+                "PDF 폴더와 DB 청크가 아직 거의 없어요. 파일을 넣어 주시면 키울게요."
             )
     except Exception:
         pass
@@ -208,11 +213,16 @@ def build_learning_status_report_human(memory_mgr: Any) -> str:
 
 
 def build_pdf_learning_human_reply(memory_mgr: Any) -> str:
-    """PDF·학습 요약 질문 전용 — RSS/HTML 인용 없음."""
-    return build_learning_status_report_human(memory_mgr) + (
-        "\n\n특히 PDF만 물으셨다면: 지금은 위와 같이 정리했고, "
-        "챕터별로 더 깊게 듣고 싶으시면 어떤 책·주제인지 한 줄만 더 주세요."
-    )
+    """PDF·학습·임베딩 현황 질문 — DB·폴더 사실 우선."""
+    try:
+        from hwido_operational_queries import build_embed_status_reply
+
+        return build_embed_status_reply(memory_mgr)
+    except Exception:
+        return build_learning_status_report_human(memory_mgr) + (
+            "\n\n특히 PDF만 물으셨다면: 위와 같이 정리했고, "
+            "챕터별로 더 깊게 듣고 싶으시면 어떤 책·주제인지 한 줄만 더 주세요."
+        )
 
 
 def build_learning_status_report_technical(memory_mgr: Any) -> str:

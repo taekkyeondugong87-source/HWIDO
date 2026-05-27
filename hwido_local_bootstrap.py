@@ -69,7 +69,7 @@ def _ollama_has_qwen_small() -> bool:
             [exe, "list"],
             capture_output=True,
             text=True,
-            timeout=25,
+            timeout=5,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         out = (r.stdout or "") + "\n" + (r.stderr or "")
@@ -161,11 +161,15 @@ def emit_bootstrap_report(hud, memory_mgr) -> None:
         lines = build_bootstrap_report()
         for ln in lines:
             _log(ln)
-        blob = "[휘도 로컬 독립성 점검]\n" + "\n".join(lines)
-        try:
-            memory_mgr.add_vector_memory(blob, source="hwido_bootstrap", domain="system_arch")
-        except Exception:
-            pass
+        if memory_mgr.get_system_kv("hwido_bootstrap_vdb_logged", "") != "1":
+            blob = "[휘도 로컬 독립성 점검]\n" + "\n".join(lines)
+            try:
+                memory_mgr.add_vector_memory(
+                    blob, source="hwido_bootstrap", domain="system_arch"
+                )
+                memory_mgr.set_system_kv("hwido_bootstrap_vdb_logged", "1")
+            except Exception:
+                pass
         _maybe_evolution_banner(hud, _log, memory_mgr)
     except Exception as e:
         logger.debug(f"[Bootstrap] 점검 실패: {e}")

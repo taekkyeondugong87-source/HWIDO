@@ -1,0 +1,43 @@
+{
+  "version": "v42.0",
+  "generated_at": "2026-05-26T05:16:49.069997+00:00",
+  "passed": 8,
+  "total": 8,
+  "checks": [
+    {
+      "name": "module hwido_linguistic_embodiment",
+      "ok": true
+    },
+    {
+      "name": "module hwido_language_resource_guide",
+      "ok": true
+    },
+    {
+      "name": "DB table linguistic_patterns",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "DB table sentence_templates",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "패턴 추출",
+      "ok": true,
+      "detail": "2개 추출"
+    },
+    {
+      "name": "Cognitive 통합",
+      "ok": true
+    },
+    {
+      "name": "HUD !언어자료 명령",
+      "ok": true
+    },
+    {
+      "name": "HUD !언어학습 명령",
+      "ok": true
+    }
+  ]
+}

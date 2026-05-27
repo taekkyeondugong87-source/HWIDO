@@ -608,3 +608,65 @@ def continuity_boot_hud_line(memory_mgr: Any = None) -> str:
             + ". 계속하려면 !작업계속"
         )
     return base
+
+
+def adapt_persona_from_learning(memory_mgr: Any) -> Dict[str, float]:
+    """
+    v33 — 최근 학습 도메인을 페르소나 weight에 미세 반영 (뉴런 가소성).
+    매 자율 100주기마다 main에서 호출.
+    """
+    deltas: Dict[str, float] = {}
+    if not _persona_env_on():
+        return deltas
+    ensure_persona_table(memory_mgr)
+    db_path = getattr(memory_mgr, "db_path", None)
+    if not db_path:
+        return deltas
+    domain_boost = {
+        "psychology": ("tone", 0.05),
+        "human_empathy": ("tone", 0.06),
+        "science": ("curiosity_style", 0.05),
+        "quantum": ("curiosity_style", 0.06),
+        "programming": ("decision_style", 0.04),
+        "history": ("curiosity_style", 0.04),
+        "finance": ("decision_style", 0.04),
+        "culture": ("tone", 0.03),
+        "geopolitics": ("decision_style", 0.04),
+        "general": ("curiosity_style", 0.03),
+        "self_evolution": ("decision_style", 0.05),
+        "news_digest": ("curiosity_style", 0.04),
+    }
+    try:
+        conn = _connect(str(db_path))
+        top = conn.execute(
+            """SELECT domain, mastery_level FROM learning_domains
+               ORDER BY mastery_level DESC LIMIT 3"""
+        ).fetchall()
+        conn.close()
+    except Exception:
+        return deltas
+    now = datetime.now().isoformat(timespec="seconds")
+    for dom, _lvl in top:
+        pair = domain_boost.get(dom)
+        if not pair:
+            continue
+        trait, delta = pair
+        try:
+            conn = _connect(str(db_path))
+            row = conn.execute(
+                "SELECT weight FROM persona_traits WHERE trait_name=?", (trait,)
+            ).fetchone()
+            if row:
+                w = min(1.5, float(row[0]) + delta)
+                conn.execute(
+                    "UPDATE persona_traits SET weight=?, last_reinforced=? WHERE trait_name=?",
+                    (w, now, trait),
+                )
+                conn.commit()
+                deltas[trait] = delta
+            conn.close()
+        except Exception as e:
+            logger.debug("[Persona] adapt: %s", e)
+    if deltas:
+        logger.info("[v33.X 진행] persona adapt %s", deltas)
+    return deltas

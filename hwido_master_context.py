@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 import time
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
@@ -22,6 +23,9 @@ _IMPORTANCE_KW = re.compile(
 )
 _GOOGLE_OK: Optional[bool] = None
 _HUD_NOTICE_SHOWN = False
+_OAUTH_FLOW_LOCK = threading.Lock()
+_OAUTH_FLOW_RUNNING = False
+_OAUTH_FLOW_LAST_TS = 0.0
 
 try:
     from google.auth.transport.requests import Request
@@ -79,6 +83,60 @@ def _client_secrets_path() -> str:
     if custom:
         return os.path.expandvars(custom)
     return os.path.join(os.path.expanduser("~"), "Desktop", "hwido_oauth_client.json")
+
+
+def _oauth_auto_reauth_on() -> bool:
+    return (os.getenv("HWIDO_OAUTH_AUTO_REAUTH", "1") or "1").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def _oauth_auto_open_browser_on() -> bool:
+    return (os.getenv("HWIDO_OAUTH_AUTO_OPEN_BROWSER", "1") or "1").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def _oauth_force_consent_on() -> bool:
+    return (os.getenv("HWIDO_OAUTH_FORCE_CONSENT", "0") or "0").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def _oauth_reauth_cooldown_sec() -> float:
+    try:
+        return max(60.0, float(os.getenv("HWIDO_OAUTH_REAUTH_COOLDOWN_SEC", "600") or "600"))
+    except (TypeError, ValueError):
+        return 600.0
+
+
+def _oauth_run_local_server_kwargs() -> Dict[str, Any]:
+    try:
+        port = int(os.getenv("HWIDO_OAUTH_LOCAL_PORT", "0") or "0")
+    except (TypeError, ValueError):
+        port = 0
+    try:
+        timeout = int(os.getenv("HWIDO_OAUTH_TIMEOUT_SEC", "300") or "300")
+    except (TypeError, ValueError):
+        timeout = 300
+    kwargs: Dict[str, Any] = {
+        "host": "localhost",
+        "port": port,
+        "open_browser": _oauth_auto_open_browser_on(),
+        "timeout_seconds": max(60, timeout),
+    }
+    if _oauth_force_consent_on():
+        kwargs["prompt"] = "consent"
+    return kwargs
 
 
 def _find_downloaded_client_json() -> Optional[str]:
@@ -392,6 +450,80 @@ class MasterContextLoader:
             pass
         logger.info(f"[MasterContext] {msg}")
 
+    def _set_oauth_status(self, status: str, msg: str) -> None:
+        try:
+            self.memory_mgr.set_system_kv("hwido_oauth_runtime_status", status)
+            self.memory_mgr.set_system_kv("hwido_master_context_notice", msg[:300])
+        except Exception:
+            pass
+        logger.info(f"[MasterContext] {msg}")
+
+    def _run_oauth_flow(self, client_path: str) -> Any:
+        flow = InstalledAppFlow.from_client_secrets_file(client_path, _SCOPES)
+        creds = flow.run_local_server(**_oauth_run_local_server_kwargs())
+        path = _token_path()
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(creds.to_json())
+        self._creds = creds
+        self._gmail_svc = None
+        self._cal_svc = None
+        self._set_oauth_status("authenticated", f"OAuth token saved: {path}")
+        return creds
+
+    def _start_auto_reauth(self, reason: str) -> bool:
+        global _OAUTH_FLOW_RUNNING, _OAUTH_FLOW_LAST_TS
+        if not _oauth_auto_reauth_on() or not google_packages_available():
+            return False
+        now = time.time()
+        with _OAUTH_FLOW_LOCK:
+            if _OAUTH_FLOW_RUNNING:
+                return False
+            if (now - _OAUTH_FLOW_LAST_TS) < _oauth_reauth_cooldown_sec():
+                return False
+            _OAUTH_FLOW_RUNNING = True
+            _OAUTH_FLOW_LAST_TS = now
+
+        self._set_oauth_status(
+            "reauth_started",
+            f"OAuth 자동 재인증 시작 ({reason})",
+        )
+
+        def _worker() -> None:
+            global _OAUTH_FLOW_RUNNING
+            try:
+                client_path = ensure_client_secrets_file()
+                if not os.path.isfile(client_path):
+                    self._notice_once(
+                        "OAuth 클라이언트 없음 — 자동 재인증 불가. "
+                        "Desktop\\hwido_oauth_client.json 또는 .env client id/secret 필요"
+                    )
+                    return
+                self._run_oauth_flow(client_path)
+                self._set_oauth_status(
+                    "reauth_ok",
+                    f"OAuth 자동 재인증 완료 ({reason})",
+                )
+            except Exception as e:
+                logger.warning(f"[MasterContext] OAuth auto reauth failed: {e}", exc_info=True)
+                self._set_oauth_status(
+                    "reauth_failed",
+                    f"OAuth 자동 재인증 실패 ({type(e).__name__}): {e}",
+                )
+                self._notice_once(
+                    f"OAuth 자동 재인증 실패 — {type(e).__name__}: {e}"
+                )
+            finally:
+                with _OAUTH_FLOW_LOCK:
+                    _OAUTH_FLOW_RUNNING = False
+
+        threading.Thread(
+            target=_worker,
+            daemon=True,
+            name="HwidoOAuthAutoReauth",
+        ).start()
+        return True
+
     def load_credentials(self) -> Any:
         if not _env_on():
             return None
@@ -420,28 +552,11 @@ class MasterContextLoader:
                 "HWIDO_GOOGLE_CLIENT_ID + HWIDO_GOOGLE_CLIENT_SECRET 설정"
             )
             return None
+        if _oauth_auto_reauth_on():
+            self._start_auto_reauth("load_credentials")
+            return None
         try:
-            flow = InstalledAppFlow.from_client_secrets_file(client_path, _SCOPES)
-            try:
-                port = int(os.getenv("HWIDO_OAUTH_LOCAL_PORT", "0") or "0")
-            except (TypeError, ValueError):
-                port = 0
-            try:
-                timeout = int(os.getenv("HWIDO_OAUTH_TIMEOUT_SEC", "300") or "300")
-            except (TypeError, ValueError):
-                timeout = 300
-            creds = flow.run_local_server(
-                host="localhost",
-                port=port,
-                open_browser=True,
-                timeout_seconds=max(60, timeout),
-                prompt="consent",
-            )
-            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(creds.to_json())
-            self._creds = creds
-            logger.info(f"[MasterContext] OAuth token saved: {path}")
+            creds = self._run_oauth_flow(client_path)
             return creds
         except Exception as e:
             logger.warning(f"[MasterContext] OAuth flow failed: {e}", exc_info=True)
@@ -467,6 +582,10 @@ class MasterContextLoader:
                 return True
         except Exception as e:
             logger.warning(f"[MasterContext] refresh failed: {e}")
+            if "invalid_grant" in str(e).lower() and _oauth_auto_reauth_on():
+                started = self._start_auto_reauth("refresh_failed")
+                if started:
+                    return False
             self._notice_once("토큰 만료 — hwido_oauth_token.json 삭제 후 재인증하세요.")
         return False
 
@@ -831,7 +950,10 @@ def oauth_boot_notice_lines(memory_mgr: Any) -> List[str]:
                     f"[OAuth 경고] 마지막 토큰 갱신 {age_days:.1f}일 전 — 재인증 권장"
                 )
         elif fail_ts > 0 and (now - fail_ts) / 86400.0 >= warn_days:
-            lines.append("[OAuth 경고] 토큰 없음/만료 — setup_google_oauth.py 실행")
+            if _oauth_auto_reauth_on():
+                lines.append("[OAuth 경고] 토큰 없음/만료 — 자동 재인증 상태 확인")
+            else:
+                lines.append("[OAuth 경고] 토큰 없음/만료 — setup_google_oauth.py 실행")
     except Exception:
         pass
     return lines

@@ -18,6 +18,7 @@ Discord를 통한 마스터와의 완전 자율 양방향 통신.
 import os
 import asyncio
 import logging
+import threading
 from typing import Any, List
 import aiohttp
 
@@ -283,13 +284,17 @@ class DiscordButler:
                         continue
                     
                     low = content.lower()
-                    sensitive = low.startswith("!승인") or low.startswith("!외부접근요청")
+                    sensitive = (
+                        low.startswith("!승인")
+                        or low.startswith("!외부접근요청")
+                        or low.startswith("!복원")
+                    )
                     master_set = bool((self.master_id or "").strip())
                     if sensitive and not master_set:
                         if not getattr(self, "_warned_sensitive_no_master", False):
                             logger.warning(
                                 "[Discord] MASTER_DISCORD_ID 미설정 — 보안상 Discord에서 "
-                                "`!승인`·`!외부접근요청`은 무시됩니다. HUD에서 입력하거나 .env에 ID를 설정하세요."
+                                "`!승인`·`!외부접근요청`·`!복원`은 무시됩니다. HUD에서 입력하거나 .env에 ID를 설정하세요."
                             )
                             self._warned_sensitive_no_master = True
                         continue
@@ -348,6 +353,27 @@ class DiscordButler:
         
         except Exception as e:
             logger.error(f"[Discord] 보고 실패: {e}")
+
+    def send_dm_to_master(self, content: str) -> None:
+        """
+        자가치유 등 동기 경로에서 마스터에게 알림.
+        asyncio.report는 별도 스레드에서 실행해 Qt/기존 루프와 충돌을 피한다.
+        """
+        text = (content or "").strip()
+        if not text:
+            return
+        if not self._discord_ready:
+            preview = text.replace("\n", " ")[:500]
+            logger.info(f"[Discord healing·로컬] {preview}")
+            return
+
+        def _run() -> None:
+            try:
+                asyncio.run(self.report(text[:1900], level="CRITICAL", plain=True))
+            except Exception as e:
+                logger.warning("[Discord] send_dm_to_master: %s", e)
+
+        threading.Thread(target=_run, daemon=True, name="DiscordHealDM").start()
     
     def _apply_butler_persona(self, message: str, level: str) -> str:
         """

@@ -1,0 +1,91 @@
+{
+  "version": "v43.0",
+  "generated_at": "2026-05-26T05:16:49.377672+00:00",
+  "passed": 20,
+  "total": 20,
+  "checks": [
+    {
+      "name": "module hwido_reasoning_embodiment",
+      "ok": true
+    },
+    {
+      "name": "module hwido_computation_embodiment",
+      "ok": true
+    },
+    {
+      "name": "module hwido_stock_embodiment",
+      "ok": true
+    },
+    {
+      "name": "module hwido_advanced_resource_guide",
+      "ok": true
+    },
+    {
+      "name": "DB table reasoning_patterns",
+      "ok": true
+    },
+    {
+      "name": "DB table cot_traces",
+      "ok": true
+    },
+    {
+      "name": "DB table computation_skills",
+      "ok": true
+    },
+    {
+      "name": "DB table calculation_history",
+      "ok": true
+    },
+    {
+      "name": "DB table stock_knowledge",
+      "ok": true
+    },
+    {
+      "name": "DB table market_observations",
+      "ok": true
+    },
+    {
+      "name": "추론 패턴 추출",
+      "ok": true,
+      "detail": "3개"
+    },
+    {
+      "name": "SafeCalculator",
+      "ok": true,
+      "detail": "100+50*2=200.0"
+    },
+    {
+      "name": "주식 용어 시드",
+      "ok": true,
+      "detail": "총 66개 용어"
+    },
+    {
+      "name": "HUD !추론자료",
+      "ok": true
+    },
+    {
+      "name": "HUD !연산자료",
+      "ok": true
+    },
+    {
+      "name": "HUD !주식자료",
+      "ok": true
+    },
+    {
+      "name": "HUD !추론학습",
+      "ok": true
+    },
+    {
+      "name": "HUD !연산학습",
+      "ok": true
+    },
+    {
+      "name": "HUD !주식학습",
+      "ok": true
+    },
+    {
+      "name": "Cognitive v43 통합",
+      "ok": true
+    }
+  ]
+}

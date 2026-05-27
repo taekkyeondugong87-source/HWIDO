@@ -1,0 +1,18 @@
+{
+  "python_version": "3.14.3 (tags/v3.14.3:323c59a, Feb  3 2026, 16:04:56) [MSC v.1944 64 bit (AMD64)]",
+  "python_version_tuple": [
+    3,
+    14,
+    3
+  ],
+  "python_executable": "C:\\Users\\toybo\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "torch_status": "FAIL: OSError: [WinError 1114] DLL 초기화 루틴을 실행할 수 없습니다. Error loading \"C:\\Users\\toybo\\AppData\\Local\\Python\\pythoncore-3.14-64\\Lib\\site-packages\\torch\\lib\\c10.dll\" or one of its dependencies.",
+  "torch_version": "",
+  "sentence_transformers_status": "FAIL: OSError: [WinError 1114] DLL 초기화 루틴을 실행할 수 없습니다. Error loading \"C:\\Users\\toybo\\AppData\\Local\\Python\\pythoncore-3.14-64\\Lib\\site-packages\\torch\\lib\\c10.dll\" or one of its dependencies.",
+  "onnxruntime_status": "FAIL: ImportError: DLL load failed while importing onnxruntime_pybind11_state: DLL 초기화 루틴을 실행할 수 없습니다.",
+  "sklearn_status": "OK 1.8.0",
+  "embedding_backend": "hashing",
+  "recommendation": "Python 3.14 + PyTorch 공식 지원 외 환경. scripts/setup_py312_venv.bat 으로 3.12 venv 구성을 권장. 임시 운영은 ONNX 또는 hashing 폴백으로 지속 가능.",
+  "winerror_1114_signature": true
+}

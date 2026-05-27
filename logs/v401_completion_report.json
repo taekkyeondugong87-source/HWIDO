@@ -1,0 +1,48 @@
+{
+  "version": "v40.1",
+  "generated_at": "2026-05-26T05:16:48.687134+00:00",
+  "passed": 8,
+  "total": 8,
+  "checks": [
+    {
+      "name": "모델 카탈로그 (≥8개)",
+      "ok": true,
+      "detail": "9개 등록"
+    },
+    {
+      "name": "gemini-2.0-flash deprecated 인식",
+      "ok": true,
+      "detail": "⚠ gemini-2.0-flash 종료 예정 (2026-02-01). 권장: gemini-2.5-flash"
+    },
+    {
+      "name": "어댑터 _try_cerebras",
+      "ok": true,
+      "detail": "callable"
+    },
+    {
+      "name": "어댑터 _try_mistral",
+      "ok": true,
+      "detail": "callable"
+    },
+    {
+      "name": "어댑터 _try_cohere",
+      "ok": true,
+      "detail": "callable"
+    },
+    {
+      "name": "keyring + get_totp_secret_secure",
+      "ok": true,
+      "detail": "보안 강화 OK"
+    },
+    {
+      "name": "자율 모델 점검 작동",
+      "ok": true,
+      "detail": "0건 발견"
+    },
+    {
+      "name": "Zero-Touch에 모델 점검 통합",
+      "ok": true,
+      "detail": "main.py에 호출 존재"
+    }
+  ]
+}

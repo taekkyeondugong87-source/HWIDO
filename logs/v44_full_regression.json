@@ -1,0 +1,126 @@
+{
+  "version": "v44.0",
+  "started_at": "2026-05-26T05:16:17.316052+00:00",
+  "verification_scripts": [
+    {
+      "path": "tools/verify_v34b_fixes.py",
+      "status": "executed",
+      "ok": true,
+      "return_code": 0,
+      "elapsed_sec": 0.86,
+      "stdout_tail": "=== v34.0b 수정 자체 테스트 ===\n\n  PASS  네이버/구글 URL 해석 + detect_pc_action\n  PASS  chrome.exe + URL 인자 (dry mock)\n  PASS  SelfModify 경로: .env 미변경 + runtime override\n  PASS  SelfModifyAgent → runtime overrides 파일\n  PASS  복합 명령 분할 + PC 파트 네이버 URL\n  PASS  AutoRestart: .env 감시(의도) — self_modify는 overrides만 사용\n  PASS  runtime overrides 미감시\n\n=== 결과: 7 PASS, 0 FAIL (0.58s) ===\n",
+      "stderr_tail": "",
+      "version": "v34b"
+    },
+    {
+      "path": "tools/v39_completion_report.py",
+      "status": "executed",
+      "ok": true,
+      "return_code": 0,
+      "elapsed_sec": 29.25,
+      "stdout_tail": "[v39] 5/5 PASS -> C:\\Project HWIDO\\logs\\v39_completion_report.json\n  [OK] compute_current_quotients: 15.9ms, avg=2234.7\n  [OK] �Ӻ��� BGE-M3: backend=sentence-transformers\n  [OK] �ǵ� �з� ��5ms: 0.02ms ���\n  [OK] LifeCycle 13���: phases=13\n  [OK] six_quotients ���̺�: rows=10\n",
+      "stderr_tail": "Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.\n\nLoading weights:   0%|          | 0/391 [00:00<?, ?it/s]\nLoading weights: 100%|##########| 391/391 [00:00<00:00, 17248.89it/s]\n",
+      "version": "v39"
+    },
+    {
+      "path": "tools/v401_completion_report.py",
+      "status": "executed",
+      "ok": true,
+      "return_code": 0,
+      "elapsed_sec": 1.4,
+      "stdout_tail": "\n      \"ok\": true,\n      \"detail\": \"9개 등록\"\n    },\n    {\n      \"name\": \"gemini-2.0-flash deprecated 인식\",\n      \"ok\": true,\n      \"detail\": \"⚠ gemini-2.0-flash 종료 예정 (2026-02-01). 권장: gemini-2.5-flash\"\n    },\n    {\n      \"name\": \"어댑터 _try_cerebras\",\n      \"ok\": true,\n      \"detail\": \"callable\"\n    },\n    {\n      \"name\": \"어댑터 _try_mistral\",\n      \"ok\": true,\n      \"detail\": \"callable\"\n    },\n    {\n      \"name\": \"어댑터 _try_cohere\",\n      \"ok\": true,\n      \"detail\": \"callable\"\n    },\n    {\n      \"name\": \"keyring + get_totp_secret_secure\",\n      \"ok\": true,\n      \"detail\": \"보안 강화 OK\"\n    },\n    {\n      \"name\": \"자율 모델 점검 작동\",\n      \"ok\": true,\n      \"detail\": \"0건 발견\"\n    },\n    {\n      \"name\": \"Zero-Touch에 모델 점검 통합\",\n      \"ok\": true,\n      \"detail\": \"main.py에 호출 존재\"\n    }\n  ]\n}\n\n[v40.1] 8/8 PASS\n",
+      "stderr_tail": "",
+      "version": "v40.1"
+    },
+    {
+      "path": "tools/v42_completion_report.py",
+      "status": "executed",
+      "ok": true,
+      "return_code": 0,
+      "elapsed_sec": 0.26,
+      "stdout_tail": "{\n  \"version\": \"v42.0\",\n  \"generated_at\": \"2026-05-26T05:16:49.069997+00:00\",\n  \"passed\": 8,\n  \"total\": 8,\n  \"checks\": [\n    {\n      \"name\": \"module hwido_linguistic_embodiment\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"module hwido_language_resource_guide\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"DB table linguistic_patterns\",\n      \"ok\": true,\n      \"detail\": \"\"\n    },\n    {\n      \"name\": \"DB table sentence_templates\",\n      \"ok\": true,\n      \"detail\": \"\"\n    },\n    {\n      \"name\": \"���� ����\",\n      \"ok\": true,\n      \"detail\": \"2�� ����\"\n    },\n    {\n      \"name\": \"Cognitive ����\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"HUD !����ڷ� ����\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"HUD !����н� ����\",\n      \"ok\": true\n    }\n  ]\n}\n\n[v42] 8/8 PASS\n",
+      "stderr_tail": "",
+      "version": "v42"
+    },
+    {
+      "path": "tools/v43_completion_report.py",
+      "status": "executed",
+      "ok": true,
+      "return_code": 0,
+      "elapsed_sec": 0.31,
+      "stdout_tail": "e\n    },\n    {\n      \"name\": \"DB table market_observations\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"�߷� ���� ����\",\n      \"ok\": true,\n      \"detail\": \"3��\"\n    },\n    {\n      \"name\": \"SafeCalculator\",\n      \"ok\": true,\n      \"detail\": \"100+50*2=200.0\"\n    },\n    {\n      \"name\": \"�ֽ� ��� �õ�\",\n      \"ok\": true,\n      \"detail\": \"�� 66�� ���\"\n    },\n    {\n      \"name\": \"HUD !�߷��ڷ�\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"HUD !�����ڷ�\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"HUD !�ֽ��ڷ�\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"HUD !�߷��н�\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"HUD !�����н�\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"HUD !�ֽ��н�\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"Cognitive v43 ����\",\n      \"ok\": true\n    }\n  ]\n}\n\n[v43] 20/20 PASS\n",
+      "stderr_tail": "",
+      "version": "v43"
+    },
+    {
+      "path": "tools/v44_completion_report.py",
+      "status": "executed",
+      "ok": true,
+      "return_code": 0,
+      "elapsed_sec": 1.95,
+      "stdout_tail": "념, 21개 엣지\"\n    },\n    {\n      \"name\": \"메트릭 수집/플러시\",\n      \"ok\": true,\n      \"detail\": \"samples=12, flushed=16\"\n    },\n    {\n      \"name\": \"DB 거버넌스 보고\",\n      \"ok\": true,\n      \"detail\": \"💾 [DB 상태]\"\n    },\n    {\n      \"name\": \"HUD !버전\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"HUD !임베딩상태\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"HUD !진화궤적\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"HUD !즉시진화\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"HUD !메트릭\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"HUD !그래프\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"HUD !지식그래프\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"HUD !DB상태\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"HUD !DB정리\",\n      \"ok\": true\n    },\n    {\n      \"name\": \"HUD 버전 타이틀 통합\",\n      \"ok\": true\n    }\n  ]\n}\n\n[v44] 28/28 PASS\n",
+      "stderr_tail": "",
+      "version": "v44"
+    }
+  ],
+  "unit_tests": [
+    {
+      "path": "tests/test_v34_independence.py",
+      "status": "executed",
+      "ok": true,
+      "return_code": 0,
+      "elapsed_sec": 0.11,
+      "stdout_tail": "",
+      "stderr_tail": ""
+    },
+    {
+      "path": "tests/test_natural_work_orders.py",
+      "status": "executed",
+      "ok": true,
+      "return_code": 0,
+      "elapsed_sec": 0.22,
+      "stdout_tail": "[natural work orders] ALL PASS\n",
+      "stderr_tail": ""
+    },
+    {
+      "path": "tests/test_v39_six_quotients.py",
+      "status": "executed",
+      "ok": true,
+      "return_code": 0,
+      "elapsed_sec": 0.3,
+      "stdout_tail": "[v39] ��� ���� �׽�Ʈ PASS\n",
+      "stderr_tail": "[Memory] Python 3.14 ���� \\u2014 Chroma/grpcio prebuilt wheel ABI �浹(ACCESS_VIOLATION) ȸ�Ǹ� ���� Chroma �ڵ� ��Ȱ��. SQLite �� ������SQLite axiom �˻��� Ǯ��.\n"
+    },
+    {
+      "path": "tests/test_v42_embodiment.py",
+      "status": "executed",
+      "ok": true,
+      "return_code": 0,
+      "elapsed_sec": 0.22,
+      "stdout_tail": "[PASS] ���� ����: 7��\n[PASS] ���� ����: ���� ���ƿ� ������ �� warm\n[PASS] ���� ����: �� �������� �� ������ �� thoughtful\n[PASS] ���� ����: �����ƿ� �翡 �����Կ� �� comforting\n[PASS] �ڷ� ���̵�: 9�� �ڷ��\n\n[v42] ��� ���� �׽�Ʈ PASS\n",
+      "stderr_tail": ""
+    },
+    {
+      "path": "tests/test_v43_domain_embodiment.py",
+      "status": "executed",
+      "ok": true,
+      "return_code": 0,
+      "elapsed_sec": 0.22,
+      "stdout_tail": "[PASS] �߷� ����: 4��\n[PASS] 100 + 50 = 150.0\n[PASS] 1000 * 0.05 = 50.0\n[PASS] (100 + 200) / 3 = 100.0\n[PASS] �ڽ��� PER�� �󸶾�? �� stock\n[PASS] ���� ���� ���� �� None\n[PASS] �Ｚ���� �ֽ� �ż��ص� �ɱ�? �� stock\n[PASS] �ڷ� ���̵� - �߷� 4, ���� 3, �ֽ� 6\n\n[v43] ��� ���� �׽�Ʈ PASS\n",
+      "stderr_tail": ""
+    },
+    {
+      "path": "tests/test_v44_evolution.py",
+      "status": "executed",
+      "ok": true,
+      "return_code": 0,
+      "elapsed_sec": 1.68,
+      "stdout_tail": "[PASS] 버전: HWIDO MAGNUS Sovereign Lifeform (UI Quantum HUD EX v25.1, Core v44.0)\n[PASS] 임베딩 상태: (none)\n[PASS] 자가 진단: 약점=IQ, 평균=208.9\n[PASS] KG: 7개념, 21엣지\n[PASS] 메트릭: p50=1.50s, flushed=16\n[PASS] DB 거버너\n\n[v44] 모든 단위 테스트 PASS\n",
+      "stderr_tail": "ry] Python 3.14 감지 — Chroma/grpcio prebuilt wheel ABI 충돌(ACCESS_VIOLATION) 회피를 위해 Chroma 자동 비활성. SQLite 가 정본·SQLite axiom 검색이 풀백.\n[Memory] Python 3.14 감지 — Chroma/grpcio prebuilt wheel ABI 충돌(ACCESS_VIOLATION) 회피를 위해 Chroma 자동 비활성. SQLite 가 정본·SQLite axiom 검색이 풀백.\n[Memory] Python 3.14 감지 — Chroma/grpcio prebuilt wheel ABI 충돌(ACCESS_VIOLATION) 회피를 위해 Chroma 자동 비활성. SQLite 가 정본·SQLite axiom 검색이 풀백.\n"
+    }
+  ],
+  "finished_at": "2026-05-26T05:16:54.108838+00:00",
+  "passed": 12,
+  "total": 12,
+  "pass_rate": 100.0
+}

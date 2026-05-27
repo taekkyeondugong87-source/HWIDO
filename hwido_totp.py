@@ -1,18 +1,56 @@
 """
-hwido_totp.py — Google Authenticator(TOTP) 검증. HWIDO_OTP_SECRET(Base32) 사용.
+hwido_totp.py — Google Authenticator(TOTP) 검증.
+v40.1: OS keyring 우선, .env 평문은 폴백 + 경고.
 """
 from __future__ import annotations
 
 import logging
 import os
+from typing import Optional
 
 logger = logging.getLogger("HwidoTOTP")
 
 
+def get_totp_secret_secure() -> Optional[str]:
+    """v40.1 — keyring 우선, .env 평문은 폴백 + 경고."""
+    try:
+        import keyring
+
+        secret = keyring.get_password("hwido", "totp_secret")
+        if secret:
+            return secret.strip()
+    except Exception:
+        pass
+
+    env_secret = (os.getenv("HWIDO_OTP_SECRET") or "").strip()
+    if env_secret:
+        if (env_secret.startswith('"') and env_secret.endswith('"')) or (
+            env_secret.startswith("'") and env_secret.endswith("'")
+        ):
+            env_secret = env_secret[1:-1].strip()
+        logger.warning(
+            "[v40.1 보안] HWIDO_OTP_SECRET이 .env에 평문으로 존재. "
+            "py tools/migrate_totp_to_keyring.py 실행 권장."
+        )
+        return env_secret
+    return None
+
+
+def migrate_to_keyring(secret: str) -> bool:
+    """1회 실행: .env에서 keyring으로 옮기고 .env 라인 삭제."""
+    try:
+        import keyring
+
+        keyring.set_password("hwido", "totp_secret", secret.strip())
+        logger.info("[v40.1] TOTP secret keyring 이전 완료")
+        return True
+    except Exception as e:
+        logger.error(f"[v40.1] keyring 저장 실패: {e}")
+        return False
+
+
 def _otp_secret_raw() -> str:
-    s = (os.getenv("HWIDO_OTP_SECRET") or "").strip()
-    if (s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'")):
-        s = s[1:-1].strip()
+    s = get_totp_secret_secure() or ""
     return s
 
 
